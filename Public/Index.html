@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Placard Studio — Free Full-Stack MUN AI</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #161b33;
+      color: #f8fafc;
+    }
+    .font-serif-doc { font-family: 'Newsreader', Georgia, serif; }
+    .paper-card { background: #fdfbf7; color: #1e293b; }
+    .nav-btn[aria-selected="true"] { background: #7c3aed; color: #ffffff; }
+    .nav-btn[aria-selected="false"] { color: #94a3b8; }
+    .nav-btn[aria-selected="false"]:hover { color: #ffffff; background: rgba(255,255,255,0.06); }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; color: #0f172a !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col pb-20 md:pb-6">
+  <header class="sticky top-0 z-30 bg-[#111528]/95 backdrop-blur border-b border-white/10 no-print">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center shrink-0 shadow">
+          <i data-lucide="landmark" class="w-4 h-4 text-white"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">Placard Studio</h1>
+            <span id="api-status-pill" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">Live AI</span>
+          </div>
+          <p id="delegation-bar" class="text-[11px] text-slate-400 truncate"></p>
+        </div>
+      </div>
+
+      <button id="btn-setup" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/10 transition shrink-0">
+        Edit Delegation
+      </button>
+    </div>
+
+    <div class="hidden md:block max-w-5xl mx-auto px-4 pb-2.5">
+      <nav class="flex items-center gap-1.5" role="tablist">
+        <button type="button" role="tab" data-tab="topics" aria-selected="false" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition"><i data-lucide="list-ordered" class="w-3.5 h-3.5"></i>Mod Topics</button>
+        <button type="button" role="tab" data-tab="speech" aria-selected="true" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition"><i data-lucide="mic" class="w-3.5 h-3.5"></i>GSL &amp; Mod Speech</button>
+        <button type="button" role="tab" data-tab="solutions" aria-selected="false" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition"><i data-lucide="layers" class="w-3.5 h-3.5"></i>Frameworks</button>
+        <button type="button" role="tab" data-tab="rebuttals" aria-selected="false" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition"><i data-lucide="shield-alert" class="w-3.5 h-3.5"></i>Rebuttals</button>
+        <button type="button" role="tab" data-tab="paperwork" aria-selected="false" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition"><i data-lucide="file-text" class="w-3.5 h-3.5"></i>Paperwork</button>
+        <button type="button" role="tab" data-tab="saved" aria-selected="false" class="nav-btn px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition"><i data-lucide="bookmark" class="w-3.5 h-3.5"></i>Saved <span id="saved-count-desktop" class="px-1.5 rounded-full bg-white/15 text-[10px]">0</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-5xl w-full mx-auto px-4 py-5 space-y-5">
+    <section id="panel-topics" class="panel hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-bold">18 Sequenced Mod Topics</h2>
+          <p class="text-xs text-slate-400">Causes → Problems → Solutions generated live for your delegation.</p>
+        </div>
+        <button id="btn-gen-topics" type="button" class="px-4 py-2 rounded-full text-xs font-bold bg-gradient-to-r from-violet-500 to-fuchsia-500 hover:opacity-95 text-white shadow inline-flex items-center gap-1.5">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i><span>Generate 18 Topics</span>
+        </button>
+      </div>
+      <div id="topics-out" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-slate-300">
+        <div class="col-span-full p-6 rounded-2xl bg-white/5 border border-white/10 text-center text-xs text-slate-400">
+          Tap <strong>Generate 18 Topics</strong> above to create a full Cause → Problem → Solution caucus roadmap with Gemini.
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-speech" class="panel space-y-4">
+      <div class="p-4 sm:p-5 rounded-3xl bg-[#1e2547] border border-white/10 space-y-4 shadow-lg">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-300 mb-1">Speech type</label>
+            <select id="sp-type" class="w-full px-3 py-2 rounded-xl bg-[#141933] border border-white/10 text-xs font-semibold text-white">
+              <option value="Mod">Moderated Caucus</option>
+              <option value="GSL">GSL Opening Speech</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] font-semibold text-slate-300 mb-1">Specific mod topic (optional for GSL)</label>
+            <input id="sp-topic" type="text" placeholder="e.g., Upholding UNCLOS transit passage in the Strait of Hormuz" class="w-full px-3 py-2 rounded-xl bg-[#141933] border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-violet-500" />
+          </div>
+        </div>
+
+        <div>
+          <span class="block text-[11px] font-semibold text-slate-300 mb-2">Speaking time</span>
+          <div id="slot-pills" class="flex flex-wrap gap-2">
+            <button type="button" data-sec="30" class="slot-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 text-slate-200 hover:bg-white/15">30 sec</button>
+            <button type="button" data-sec="45" class="slot-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 text-slate-200 hover:bg-white/15">45 sec</button>
+            <button type="button" data-sec="60" class="slot-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white text-slate-900">1 min</button>
+            <button type="button" data-sec="90" class="slot-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 text-slate-200 hover:bg-white/15">1:30 min</button>
+            <button type="button" data-sec="120" class="slot-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 text-slate-200 hover:bg-white/15">2 min</button>
+          </div>
+        </div>
+
+        <div>
+          <span class="block text-[11px] font-semibold text-slate-300 mb-2">Tone</span>
+          <div id="tone-pills" class="flex flex-wrap gap-2">
+            <button type="button" data-tone="Diplomatic" class="tone-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white text-slate-900">Diplomatic</button>
+            <button type="button" data-tone="Assertive" class="tone-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 text-slate-200 hover:bg-white/15">Assertive</button>
+            <button type="button" data-tone="Persuasive" class="tone-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 text-slate-200 hover:bg-white/15">Persuasive</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button id="btn-gen-speech" type="button" class="px-5 py-2.5 rounded-full text-xs font-bold bg-gradient-to-r from-violet-500 to-fuchsia-500 hover:opacity-95 text-white shadow-md inline-flex items-center gap-2 transition">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+            <span>Generate / Regenerate speech</span>
+          </button>
+          <button id="btn-save-speech" type="button" class="px-4 py-2.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white inline-flex items-center gap-1.5">
+            <i data-lucide="bookmark" class="w-3.5 h-3.5"></i><span>Save</span>
+          </button>
+          <button id="btn-copy-speech" type="button" class="px-4 py-2.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white inline-flex items-center gap-1.5">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i><span>Copy</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="paper-card rounded-3xl p-5 sm:p-7 shadow-xl space-y-4">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span id="pill-words" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-200/70 text-slate-700">0 words</span>
+          <span id="pill-spoken" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-200/70 text-slate-700">≈ 0:00 min spoken</span>
+          <span id="pill-target" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-violet-100 text-violet-800">Target 1 min</span>
+          <span id="pill-tone" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800">Diplomatic</span>
+        </div>
+        <textarea id="speech-output" rows="11" class="w-full bg-transparent font-serif-doc text-base sm:text-lg leading-relaxed text-slate-900 focus:outline-none resize-y" placeholder="Tap 'Generate / Regenerate speech' above to draft a timed speech in your delegation's voice..."></textarea>
+      </div>
+    </section>
+
+    <section id="panel-solutions" class="panel hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-bold">Solution Frameworks</h2>
+          <p class="text-xs text-slate-400">Checked against your committee mandate and country red lines.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-gen-acronym" type="button" class="px-4 py-2 rounded-full text-xs font-bold bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white">Acronym Framework</button>
+          <button id="btn-gen-comp" type="button" class="px-4 py-2 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white">Comprehensive</button>
+        </div>
+      </div>
+      <div id="solutions-out" class="p-6 rounded-2xl bg-white/5 border border-white/10 text-center text-xs text-slate-400">
+        Choose <strong>Acronym Framework</strong> or <strong>Comprehensive</strong> to generate a mandate-checked policy package.
+      </div>
+    </section>
+
+    <section id="panel-rebuttals" class="panel hidden space-y-4">
+      <div class="p-4 rounded-2xl bg-[#1e2547] border border-white/10 flex flex-wrap items-end gap-3">
+        <div class="flex-1 min-w-[200px]">
+          <label class="block text-[11px] font-semibold text-slate-300 mb-1">Target delegation to research</label>
+          <input id="reb-target" type="text" value="Iran" placeholder="e.g., United States, Iran, China, Russia..." class="w-full px-3 py-2 rounded-xl bg-[#141933] border border-white/10 text-xs text-white focus:outline-none focus:ring-2 focus:ring-violet-500" />
+        </div>
+        <button id="btn-gen-rebuttal" type="button" class="px-5 py-2 rounded-full text-xs font-bold bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white">Generate Rebuttal &amp; POIs</button>
+      </div>
+      <div id="rebuttal-out" class="p-6 rounded-2xl bg-white/5 border border-white/10 text-center text-xs text-slate-400">
+        Enter any delegation in your committee and tap <strong>Generate Rebuttal &amp; POIs</strong>.
+      </div>
+    </section>
+
+    <section id="panel-paperwork" class="panel hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-bold">Harvard MUN Paperwork</h2>
+          <p class="text-xs text-slate-400">Automatically builds Working Papers &amp; Draft Resolutions using your Saved Folder.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-gen-wp" type="button" class="px-4 py-2 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white">Working Paper</button>
+          <button id="btn-gen-dr" type="button" class="px-4 py-2 rounded-full text-xs font-bold bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white">Draft Resolution</button>
+        </div>
+      </div>
+      <div id="paperwork-out" class="p-6 rounded-2xl bg-white/5 border border-white/10 text-center text-xs text-slate-400">
+        Tap <strong>Working Paper</strong> or <strong>Draft Resolution</strong> to generate a formatted Harvard MUN draft.
+      </div>
+    </section>
+
+    <section id="panel-saved" class="panel hidden space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-bold">Saved Folder</h2>
+          <p class="text-xs text-slate-400">Stored on your backend server so it stays synced across devices.</p>
+        </div>
+        <button id="btn-print" type="button" class="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white no-print">Print / PDF</button>
+      </div>
+      <div id="saved-out" class="space-y-3"></div>
+    </section>
+  </main>
+
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#111528]/95 backdrop-blur border-t border-white/10 px-2 py-1.5 grid grid-cols-6 gap-1 no-print" role="tablist">
+    <button type="button" role="tab" data-tab="topics" aria-selected="false" class="nav-btn py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold"><i data-lucide="list-ordered" class="w-4 h-4"></i>Topics</button>
+    <button type="button" role="tab" data-tab="speech" aria-selected="true" class="nav-btn py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold"><i data-lucide="mic" class="w-4 h-4"></i>Speech</button>
+    <button type="button" role="tab" data-tab="solutions" aria-selected="false" class="nav-btn py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold"><i data-lucide="layers" class="w-4 h-4"></i>Plans</button>
+    <button type="button" role="tab" data-tab="rebuttals" aria-selected="false" class="nav-btn py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold"><i data-lucide="shield-alert" class="w-4 h-4"></i>Rebut</button>
+    <button type="button" role="tab" data-tab="paperwork" aria-selected="false" class="nav-btn py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold"><i data-lucide="file-text" class="w-4 h-4"></i>Paper</button>
+    <button type="button" role="tab" data-tab="saved" aria-selected="false" class="nav-btn py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold"><i data-lucide="bookmark" class="w-4 h-4"></i>Saved</button>
+  </nav>
+
+  <div id="modal-setup" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 no-print">
+    <div class="bg-[#1e2547] border border-white/15 rounded-3xl max-w-md w-full p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">Your Delegation</h3>
+        <button id="btn-close-setup" type="button" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <form id="form-setup" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Country</label>
+          <input id="in-country" type="text" required class="w-full px-3 py-2 rounded-xl bg-[#141933] border border-white/10 text-sm text-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Committee</label>
+          <input id="in-committee" type="text" required class="w-full px-3 py-2 rounded-xl bg-[#141933] border border-white/10 text-sm text-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Agenda</label>
+          <textarea id="in-agenda" rows="2" required class="w-full px-3 py-2 rounded-xl bg-[#141933] border border-white/10 text-sm text-white"></textarea>
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-full text-xs font-bold bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white">Save Delegation</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden fixed top-16 right-4 z-50 px-4 py-2 rounded-full bg-violet-600 text-white text-xs font-bold shadow-lg"></div>
+
+  <script>
+    (function () {
+      const state = {
+        country: 'Pakistan',
+        committee: 'United Nations Security Council (UNSC)',
+        agenda: 'Preventing military escalations and safeguarding international maritime security in the Persian Gulf',
+        tab: 'speech',
+        seconds: 60,
+        tone: 'Diplomatic',
+        saved: []
+      };
+
+      try {
+        const stored = JSON.parse(localStorage.getItem('placard_fs_delegation') || 'null');
+        if (stored && stored.country) Object.assign(state, stored);
+      } catch {}
+
+      function esc(s) {
+        return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+      }
+
+      let toastTimer = null;
+      function toast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+      }
+
+      function slotLabel(sec) {
+        return { 30: '30 sec', 45: '45 sec', 60: '1 min', 90: '1:30 min', 120: '2 min' }[sec] || sec + 's';
+      }
+
+      function updateSpeechMeta() {
+        const text = document.getElementById('speech-output').value.trim();
+        const words = text ? text.split(/\s+/).length : 0;
+        const estSec = Math.round((words / 138) * 60);
+        const m = Math.floor(estSec / 60);
+        const s = estSec % 60;
+        document.getElementById('pill-words').textContent = `${words} words`;
+        document.getElementById('pill-spoken').textContent = `≈ ${m}:${String(s).padStart(2, '0')} min spoken`;
+        document.getElementById('pill-target').textContent = `Target ${slotLabel(state.seconds)}`;
+        document.getElementById('pill-tone').textContent = state.tone;
+      }
+
+      function updateUI() {
+        document.getElementById('delegation-bar').textContent = `${state.country} · ${state.committee} · ${state.agenda}`;
+        document.querySelectorAll('[role="tab"]').forEach((b) => {
+          b.setAttribute('aria-selected', b.dataset.tab === state.tab ? 'true' : 'false');
+        });
+        document.querySelectorAll('.panel').forEach((p) => {
+          p.classList.toggle('hidden', p.id !== 'panel-' + state.tab);
+        });
+        document.querySelectorAll('.slot-btn').forEach((b) => {
+          const active = Number(b.dataset.sec) === state.seconds;
+          b.className = active
+            ? 'slot-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white text-slate-900'
+            : 'slot-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 text-slate-200 hover:bg-white/15';
+        });
+        document.querySelectorAll('.tone-btn').forEach((b) => {
+          const active = b.dataset.tone === state.tone;
+          b.className = active
+            ? 'tone-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white text-slate-900'
+            : 'tone-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 text-slate-200 hover:bg-white/15';
+        });
+        document.getElementById('saved-count-desktop').textContent = String(state.saved.length);
+        updateSpeechMeta();
+        if (window.lucide) lucide.createIcons();
+      }
+
+      async function apiPost(url, payload) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Request failed');
+        return data;
+      }
+
+      async function loadSaved() {
+        try {
+          const res = await fetch('/api/saved');
+          const data = await res.json();
+          state.saved = data.items || [];
+          renderSaved();
+          updateUI();
+        } catch {}
+      }
+
+      async function saveToServer(type, title, meta, content) {
+        try {
+          const data = await apiPost('/api/saved', { type, title, meta, content });
+          state.saved = data.items || [];
+          renderSaved();
+          updateUI();
+          toast('Saved to Folder');
+        } catch (err) {
+          toast('Save error: ' + err.message);
+        }
+      }
+
+      function renderSaved() {
+        const box = document.getElementById('saved-out');
+        if (!state.saved.length) {
+          box.innerHTML = `<div class="p-6 rounded-2xl bg-white/5 border border-white/10 text-center text-xs text-slate-400">Nothing saved yet.</div>`;
+          return;
+        }
+        box.innerHTML = state.saved.map((item) => `
+          <div class="paper-card rounded-2xl p-4 space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800">${esc(item.type)}</span>
+                <h3 class="text-sm font-bold text-slate-900 mt-1">${esc(item.title)}</h3>
+                <p class="text-[11px] text-slate-500">${esc(item.meta)}</p>
+              </div>
+              <button type="button" data-del="${esc(item.id)}" class="text-xs font-semibold text-rose-600 hover:underline no-print">Delete</button>
+            </div>
+            <pre class="whitespace-pre-wrap font-serif-doc text-sm text-slate-800 leading-relaxed">${esc(item.content)}</pre>
+          </div>
+        `).join('');
+      }
+
+      fetch('/api/health').then((r) => r.json()).then((h) => {
+        const pill = document.getElementById('api-status-pill');
+        if (!h.hasApiKey) {
+          pill.textContent = 'Add GEMINI_API_KEY';
+          pill.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30';
+        }
+      }).catch(() => {});
+
+      document.addEventListener('click', (e) => {
+        const tabBtn = e.target.closest('[role="tab"]');
+        if (tabBtn) {
+          state.tab = tabBtn.dataset.tab;
+          updateUI();
+        }
+      });
+
+      document.getElementById('slot-pills').addEventListener('click', (e) => {
+        const b = e.target.closest('.slot-btn');
+        if (!b) return;
+        state.seconds = Number(b.dataset.sec);
+        updateUI();
+      });
+
+      document.getElementById('tone-pills').addEventListener('click', (e) => {
+        const b = e.target.closest('.tone-btn');
+        if (!b) return;
+        state.tone = b.dataset.tone;
+        updateUI();
+      });
+
+      document.getElementById('speech-output').addEventListener('input', updateSpeechMeta);
+
+      document.getElementById('btn-gen-speech').addEventListener('click', async () => {
+        const btn = document.getElementById('btn-gen-speech');
+        btn.disabled = true;
+        btn.textContent = 'Generating...';
+        try {
+          const data = await apiPost('/api/generate/speech', {
+            country: state.country,
+            committee: state.committee,
+            agenda: state.agenda,
+            speechType: document.getElementById('sp-type').value,
+            topic: document.getElementById('sp-topic').value.trim(),
+            seconds: state.seconds,
+            tone: state.tone
+          });
+          document.getElementById('speech-output').value = data.speech;
+          updateSpeechMeta();
+          toast('Speech ready!');
+        } catch (err) {
+          toast(err.message);
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = `<i data-lucide="sparkles" class="w-4 h-4"></i><span>Generate / Regenerate speech</span>`;
+          if (window.lucide) lucide.createIcons();
+        }
+      });
+
+      document.getElementById('btn-save-speech').addEventListener('click', () => {
+        const txt = document.getElementById('speech-output').value.trim();
+        if (!txt) return toast('Generate a speech first');
+        saveToServer('Speech', `${document.getElementById('sp-type').value} — ${document.getElementById('sp-topic').value.trim() || state.country}`, `${slotLabel(state.seconds)} · ${state.tone}`, txt);
+      });
+
+      document.getElementById('btn-copy-speech').addEventListener('click', () => {
+        const txt = document.getElementById('speech-output').value.trim();
+        if (!txt) return;
+        navigator.clipboard?.writeText(txt).then(() => toast('Copied speech!'));
+      });
+
+      document.getElementById('btn-gen-topics').addEventListener('click', async () => {
+        const btn = document.getElementById('btn-gen-topics');
+        btn.disabled = true;
+        btn.textContent = 'Generating 18 topics...';
+        try {
+          const { topics } = await apiPost('/api/generate/mod-topics', state);
+          const out = document.getElementById('topics-out');
+          out.innerHTML = topics.map((t, i) => `
+            <div class="p-4 rounded-2xl bg-[#1e2547] border border-white/10 space-y-2 flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between text-[11px] mb-1">
+                  <span class="px-2 py-0.5 rounded-full font-bold bg-violet-500/20 text-violet-200">${esc(t.phase)}</span>
+                  <span class="text-slate-400 font-mono">${esc(t.timing)}</span>
+                </div>
+                <h3 class="text-sm font-bold text-white">${i + 1}. ${esc(t.title)}</h3>
+                <p class="text-xs text-slate-300 mt-1">${esc(t.angle)}</p>
+              </div>
+              <div class="pt-2 flex items-center justify-between border-t border-white/10">
+                <button type="button" data-use-topic="${esc(t.title)}" class="text-xs font-semibold text-fuchsia-300 hover:underline">Draft Speech →</button>
+                <button type="button" data-save-topic-title="${esc(t.title)}" data-save-topic-meta="${esc(t.phase + ' · ' + t.timing)}" data-save-topic-angle="${esc(t.angle)}" class="text-xs font-semibold text-slate-300 hover:text-white">Save</button>
+              </div>
+            </div>
+          `).join('');
+          toast('18 Mod Topics generated!');
+        } catch (err) {
+          toast(err.message);
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = `<i data-lucide="sparkles" class="w-3.5 h-3.5"></i><span>Generate 18 Topics</span>`;
+          if (window.lucide) lucide.createIcons();
+        }
+      });
+
+      document.getElementById('topics-out').addEventListener('click', (e) => {
+        const useBtn = e.target.closest('[data-use-topic]');
+        if (useBtn) {
+          document.getElementById('sp-type').value = 'Mod';
+          document.getElementById('sp-topic').value = useBtn.dataset.useTopic;
+          state.tab = 'speech';
+          updateUI();
+          return;
+        }
+        const saveBtn = e.target.closest('[data-save-topic-title]');
+        if (saveBtn) {
+          saveToServer('Mod Topic', saveBtn.dataset.saveTopicTitle, saveBtn.dataset.saveTopicMeta, saveBtn.dataset.saveTopicAngle);
+        }
+      });
+
+      async function genSolutions(mode) {
+        const box = document.getElementById('solutions-out');
+        box.innerHTML = `<p class="text-xs text-slate-300">Generating ${mode} framework...</p>`;
+        try {
+          const { framework: f } = await apiPost('/api/generate/solutions', { ...state, mode });
+          const plain = f.items.map((x) => `${x.badge} — ${x.title}: ${x.detail}`).join('\n');
+          box.innerHTML = `
+            <div class="text-left space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-base font-bold text-white">${esc(f.name)}</h3>
+                  <p class="text-xs text-slate-300">${esc(f.tagline)}</p>
+                </div>
+                <button id="btn-save-fw" type="button" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-violet-600 text-white">Save Framework</button>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                <div class="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/20 text-emerald-100"><strong>Mandate Check:</strong> ${esc(f.mandateCheck)}</div>
+                <div class="p-3 rounded-xl bg-blue-500/15 border border-blue-400/20 text-blue-100"><strong>Red-Line Check:</strong> ${esc(f.redLineCheck)}</div>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                ${f.items.map((x) => `
+                  <div class="p-4 rounded-2xl bg-[#1e2547] border border-white/10 flex gap-3">
+                    <div class="w-8 h-8 rounded-xl bg-violet-600 text-white font-extrabold flex items-center justify-center shrink-0">${esc(x.badge)}</div>
+                    <div>
+                      <h4 class="text-sm font-bold text-white">${esc(x.title)}</h4>
+                      <p class="text-xs text-slate-300 mt-1">${esc(x.detail)}</p>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+          document.getElementById('btn-save-fw').addEventListener('click', () => saveToServer('Framework', f.name, mode, plain));
+        } catch (err) {
+          box.innerHTML = `<p class="text-xs text-rose-300">${esc(err.message)}</p>`;
+        }
+      }
+      document.getElementById('btn-gen-acronym').addEventListener('click', () => genSolutions('acronym'));
+      document.getElementById('btn-gen-comp').addEventListener('click', () => genSolutions('comprehensive'));
+
+      document.getElementById('btn-gen-rebuttal').addEventListener('click', async () => {
+        const targetCountry = document.getElementById('reb-target').value.trim();
+        if (!targetCountry) return;
+        const box = document.getElementById('rebuttal-out');
+        box.innerHTML = `<p class="text-xs text-slate-300">Researching ${esc(targetCountry)}...</p>`;
+        try {
+          const { dossier: d } = await apiPost('/api/generate/rebuttal', { ...state, targetCountry });
+          const plain = `Record: ${d.record}\n\nPOIs:\n- ${d.pois.join('\n- ')}\n\nRight of Reply:\n${d.rightOfReply}`;
+          box.innerHTML = `
+            <div class="text-left space-y-4">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h3 class="text-base font-bold text-white">${esc(d.target)}</h3>
+                  <p class="text-xs text-slate-400">${esc(d.role)}</p>
+                </div>
+                <button id="btn-save-reb" type="button" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-violet-600 text-white">Save Dossier</button>
+              </div>
+              <p class="text-xs text-slate-200 leading-relaxed bg-[#141933] p-3.5 rounded-xl">${esc(d.record)}</p>
+              <div class="space-y-2">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-violet-300">Points of Information</span>
+                ${d.pois.map((p) => `<div class="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-white">“${esc(p)}”</div>`).join('')}
+              </div>
+              <div class="paper-card rounded-2xl p-4">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-violet-700">Right of Reply (~35s)</span>
+                <p class="font-serif-doc text-sm text-slate-900 mt-1 leading-relaxed">${esc(d.rightOfReply)}</p>
+              </div>
+            </div>
+          `;
+          document.getElementById('btn-save-reb').addEventListener('click', () => saveToServer('Rebuttal', `Rebuttal: ${d.target}`, d.role, plain));
+        } catch (err) {
+          box.innerHTML = `<p class="text-xs text-rose-300">${esc(err.message)}</p>`;
+        }
+      });
+
+      async function genPaperwork(docType) {
+        const box = document.getElementById('paperwork-out');
+        box.innerHTML = `<p class="text-xs text-slate-300">Drafting Harvard MUN ${esc(docType)}...</p>`;
+        try {
+          const notes = state.saved.map((s) => `[${s.type}] ${s.title}: ${s.content}`).join('\n').slice(0, 3000);
+          const { paperwork: p } = await apiPost('/api/generate/paperwork', { ...state, docType, notes });
+          const plain = [
+            p.docType.toUpperCase(),
+            `Committee: ${state.committee}`,
+            `Topic: ${state.agenda}`,
+            `Sponsors: ${p.sponsors}`,
+            `Signatories: ${p.signatories}`,
+            '',
+            `The ${state.committee},`,
+            '',
+            ...p.preamb.map((c) => `${c.verb} ${c.text},`),
+            '',
+            ...p.operative.map((c, i) => `${i + 1}. ${c.verb} ${c.text}${i === p.operative.length - 1 ? '.' : ';'}`)
+          ].join('\n');
+
+          box.innerHTML = `
+            <div class="paper-card rounded-3xl p-5 sm:p-7 text-left space-y-3">
+              <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+                <span class="text-xs font-extrabold uppercase tracking-widest text-violet-700">${esc(p.docType)}</span>
+                <button id="btn-save-pw" type="button" class="px-3 py-1 rounded-full text-xs font-bold bg-violet-600 text-white">Save</button>
+              </div>
+              <div class="font-serif-doc text-sm space-y-1">
+                <p><strong>Committee:</strong> ${esc(state.committee)}</p>
+                <p><strong>Topic:</strong> ${esc(state.agenda)}</p>
+                <p><strong>Sponsors:</strong> ${esc(p.sponsors)}</p>
+                <p><strong>Signatories:</strong> ${esc(p.signatories)}</p>
+              </div>
+              <p class="font-serif-doc font-semibold pt-2">The ${esc(state.committee)},</p>
+              <div class="font-serif-doc text-sm space-y-2 pl-2">
+                ${p.preamb.map((c) => `<p><em>${esc(c.verb)}</em> ${esc(c.text)},</p>`).join('')}
+              </div>
+              <div class="font-serif-doc text-sm space-y-2 pl-2 pt-2">
+                ${p.operative.map((c, i) => `<p><strong>${i + 1}.</strong> <span class="underline font-semibold">${esc(c.verb)}</span> ${esc(c.text)}${i === p.operative.length - 1 ? '.' : ';'}</p>`).join('')}
+              </div>
+            </div>
+          `;
+          document.getElementById('btn-save-pw').addEventListener('click', () => saveToServer('Paperwork', `${p.docType} — ${state.country}`, `Sponsors: ${p.sponsors}`, plain));
+        } catch (err) {
+          box.innerHTML = `<p class="text-xs text-rose-300">${esc(err.message)}</p>`;
+        }
+      }
+      document.getElementById('btn-gen-wp').addEventListener('click', () => genPaperwork('Working Paper'));
+      document.getElementById('btn-gen-dr').addEventListener('click', () => genPaperwork('Draft Resolution'));
+
+      document.getElementById('saved-out').addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-del]');
+        if (!btn) return;
+        const res = await fetch('/api/saved/' + encodeURIComponent(btn.dataset.del), { method: 'DELETE' });
+        const data = await res.json();
+        state.saved = data.items || [];
+        renderSaved();
+        updateUI();
+        toast('Deleted item');
+      });
+      document.getElementById('btn-print').addEventListener('click', () => window.print());
+
+      document.getElementById('btn-setup').addEventListener('click', () => {
+        document.getElementById('in-country').value = state.country;
+        document.getElementById('in-committee').value = state.committee;
+        document.getElementById('in-agenda').value = state.agenda;
+        document.getElementById('modal-setup').classList.remove('hidden');
+      });
+      document.getElementById('btn-close-setup').addEventListener('click', () => {
+        document.getElementById('modal-setup').classList.add('hidden');
+      });
+      document.getElementById('form-setup').addEventListener('submit', (e) => {
+        e.preventDefault();
+        state.country = document.getElementById('in-country').value.trim();
+        state.committee = document.getElementById('in-committee').value.trim();
+        state.agenda = document.getElementById('in-agenda').value.trim();
+        try {
+          localStorage.setItem('placard_fs_delegation', JSON.stringify({
+            country: state.country, committee: state.committee, agenda: state.agenda
+          }));
+        } catch {}
+        document.getElementById('modal-setup').classList.add('hidden');
+        updateUI();
+        toast('Delegation updated');
+      });
+
+      updateUI();
+      loadSaved();
+    })();
+  </script>
+</body>
+</html>
