@@ -8,7 +8,12 @@ const PORT = process.env.PORT || 3000;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
 const MODEL_CANDIDATES = Array.from(
   new Set(
-    [process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'].filter(Boolean)
+    [
+      (process.env.GEMINI_MODEL || '').trim(),
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash'
+    ].filter(Boolean)
   )
 );
 
@@ -33,6 +38,13 @@ const publicDir = path.join(__dirname, 'public');
 if (fs.existsSync(publicDir)) {
   app.use(express.static(publicDir));
 }
+
+// Prevent server code, config, and saved data from being exposed if serving from root
+app.use((req, res, next) => {
+  const blocked = /^\/(data(\/|$)|server\.js$\vert{}package(-lock)?\.json$|\.)/i;
+  if (blocked.test(req.path)) return res.status(404).end();
+  next();
+});
 app.use(express.static(__dirname));
 
 app.get('/', (_req, res) => {
@@ -40,7 +52,9 @@ app.get('/', (_req, res) => {
   const rootIndex = path.join(__dirname, 'index.html');
   if (fs.existsSync(publicIndex)) return res.sendFile(publicIndex);
   if (fs.existsSync(rootIndex)) return res.sendFile(rootIndex);
-  res.status(404).send('index.html not found. Place index.html in public/index.html or the repository root.');
+  res
+    .status(404)
+    .send('index.html not found. Place index.html in public/index.html or the repository root.');
 });
 
 function readSaved() {
@@ -85,7 +99,9 @@ function extractJson(text) {
 
 async function callGemini(prompt, expectJson = false) {
   if (!GEMINI_API_KEY) {
-    throw new Error('GEMINI_API_KEY is missing. Add it in Render -> Environment Variables and redeploy.');
+    throw new Error(
+      'GEMINI_API_KEY is missing. Add it in Render -> Environment Variables and redeploy.'
+    );
   }
 
   let lastError = null;
@@ -119,7 +135,7 @@ async function callGemini(prompt, expectJson = false) {
 
       if (!resp.ok) {
         const msg = data?.error?.message || `Gemini API HTTP ${resp.status}`;
-        if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+        if (resp.status === 401 || resp.status === 403 || /api key/i.test(msg)) {
           throw new Error(`API Key Error: ${msg}`);
         }
         lastError = new Error(msg);
@@ -161,7 +177,8 @@ function sanitizeDelegation(body = {}) {
     country: String(body.country || 'Pakistan').trim(),
     committee: String(body.committee || 'United Nations Security Council (UNSC)').trim(),
     agenda: String(
-      body.agenda || 'Preventing military escalations and safeguarding international maritime security in the Persian Gulf'
+      body.agenda ||
+        'Preventing military escalations and safeguarding international maritime security in the Persian Gulf'
     ).trim()
   };
 }
@@ -317,7 +334,7 @@ app.get('/api/saved', (_req, res) => {
 app.post('/api/saved', (req, res) => {
   const items = readSaved();
   const item = {
-    id: 'sf-' + Date.now(),
+    id: `sf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     createdAt: new Date().toISOString(),
     type: String(req.body?.type || 'Note'),
     title: String(req.body?.title || 'Untitled'),
