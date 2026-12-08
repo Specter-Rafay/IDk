@@ -6,6 +6,14 @@ const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
+const GEMINI_API_BASE = [
+  'https:',
+  '',
+  'generativelanguage.googleapis.com',
+  'v1beta',
+  'models'
+].join('/');
+
 const MODEL_CANDIDATES = Array.from(
   new Set(
     [
@@ -39,7 +47,6 @@ if (fs.existsSync(publicDir)) {
   app.use(express.static(publicDir));
 }
 
-// Prevent server code, config, and saved data from being exposed if serving from root
 app.use((req, res, next) => {
   const blocked = /^\/(data(\/|$)|server\.js$\vert{}package(-lock)?\.json$|\.)/i;
   if (blocked.test(req.path)) return res.status(404).end();
@@ -107,7 +114,7 @@ async function callGemini(prompt, expectJson = false) {
   let lastError = null;
   for (const model of MODEL_CANDIDATES) {
     try {
-      const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
+      const url = `${GEMINI_API_BASE}/${encodeURIComponent(
         model
       )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
 
@@ -353,5 +360,5 @@ app.delete('/api/saved/:id', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Placard Studio server running on http://localhost:${PORT}`);
+  console.log(`Placard Studio server running on port ${PORT}`);
 });
