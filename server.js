@@ -18,9 +18,10 @@ const MODEL_CANDIDATES = Array.from(
   new Set(
     [
       (process.env.GEMINI_MODEL || '').trim(),
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
-      'gemini-1.5-flash'
+      'gemini-4-hydrogen',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-3.6-flash'
     ].filter(Boolean)
   )
 );
@@ -104,6 +105,80 @@ function extractJson(text) {
   }
 }
 
+async function discoverGenerateContentModels() {
+  try {
+    const url = `${GEMINI_API_BASE}?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+    const resp = await fetch(url);
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return (data.models || [])
+      .filter(
+        (m) =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          /^models\/gemini-/i.test(m.name || '') &&
+          !/(tts|image|audio|embedding|transcribe|robotics|computer-use)/i.test(m.name || '')
+      )
+      .map((m) => m.name.replace(/^models\//, ''));
+  } catch {
+    return [];
+  }
+}
+
+async function requestModel(model, prompt, expectJson) {
+  const url = `${GEMINI_API_BASE}/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+
+  const generationConfig = {
+    temperature: 0.7,
+    ...(expectJson ? { responseMimeType: 'application/json' } : {})
+  };
+
+  if (/^gemini-4/i.test(model)) {
+    generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+  }
+
+  const body = {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig
+  };
+
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
+  const rawText = await resp.text();
+  let data;
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    throw new Error(`Unexpected response from Gemini (${resp.status})`);
+  }
+
+  if (!resp.ok) {
+    const msg = data?.error?.message || `Gemini API HTTP ${resp.status}`;
+    if (resp.status === 401 || resp.status === 403 || /api key/i.test(msg)) {
+      throw new Error(`API Key Error: ${msg}`);
+    }
+    throw new Error(msg);
+  }
+
+  const text = (data?.candidates?.[0]?.content?.parts || [])
+    .filter((p) => !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n')
+    .trim();
+
+  if (!text) {
+    throw new Error('Empty response from Gemini API.');
+  }
+
+  return expectJson ? extractJson(text) : text;
+}
+
 async function callGemini(prompt, expectJson = false) {
   if (!GEMINI_API_KEY) {
     throw new Error(
@@ -111,64 +186,30 @@ async function callGemini(prompt, expectJson = false) {
     );
   }
 
-  let lastError = null;
+  const tried = new Set();
+  const errors = [];
+
   for (const model of MODEL_CANDIDATES) {
+    tried.add(model);
     try {
-      const url = `${GEMINI_API_BASE}/${encodeURIComponent(
-        model
-      )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-
-      const body = {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.7,
-          ...(expectJson ? { responseMimeType: 'application/json' } : {})
-        }
-      };
-
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-
-      const rawText = await resp.text();
-      let data;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new Error(`Unexpected response from Gemini (${resp.status})`);
-      }
-
-      if (!resp.ok) {
-        const msg = data?.error?.message || `Gemini API HTTP ${resp.status}`;
-        if (resp.status === 401 || resp.status === 403 || /api key/i.test(msg)) {
-          throw new Error(`API Key Error: ${msg}`);
-        }
-        lastError = new Error(msg);
-        continue;
-      }
-
-      const text = (data?.candidates?.[0]?.content?.parts || [])
-        .map((p) => p.text || '')
-        .join('\n')
-        .trim();
-
-      if (!text) {
-        lastError = new Error('Empty response from Gemini API.');
-        continue;
-      }
-
-      return expectJson ? extractJson(text) : text;
+      return await requestModel(model, prompt, expectJson);
     } catch (err) {
-      lastError = err;
-      if (String(err.message || '').startsWith('API Key Error:')) {
-        throw err;
-      }
+      if (String(err.message || '').startsWith('API Key Error:')) throw err;
+      errors.push(`${model}: ${err.message}`);
     }
   }
 
-  throw lastError || new Error('Failed to generate content from Gemini API.');
+  const discovered = (await discoverGenerateContentModels()).filter((m) => !tried.has(m));
+  for (const model of discovered.slice(0, 3)) {
+    try {
+      return await requestModel(model, prompt, expectJson);
+    } catch (err) {
+      if (String(err.message || '').startsWith('API Key Error:')) throw err;
+      errors.push(`${model}: ${err.message}`);
+    }
+  }
+
+  throw new Error(errors[0] || 'Failed to generate content from Gemini API.');
 }
 
 const SLOT_WORDS = {
