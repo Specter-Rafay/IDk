@@ -14,6 +14,9 @@ const GEMINI_API_BASE = [
   'models'
 ].join('/');
 
+// Best available model first (Gemini 4 Hydrogen is the strongest free-tier Gemini 4 model;
+// set GEMINI_MODEL=gemini-4-carbon or gemini-4-neon if using a paid API key).
+// Other models are used ONLY if the primary model fails or is down.
 const MODEL_CANDIDATES = Array.from(
   new Set(
     [
@@ -26,14 +29,21 @@ const MODEL_CANDIDATES = Array.from(
   )
 );
 
-const RESEARCH_SYSTEM_INSTRUCTION = `You are a senior United Nations legal researcher, foreign-policy analyst, and Best-Delegate Harvard MUN coach.
+const RESEARCH_SYSTEM_INSTRUCTION = `You are a sharp, experienced Model United Nations (MUN) strategist and United Nations legal researcher.
 
-NON-NEGOTIABLE RESEARCH STANDARDS:
-1. Factual rigor: Cite ONLY real, verifiable treaties, specific treaty articles, UN Charter chapters, real UN organs/agencies (e.g., UNCLOS, IMO, IAEA, UNCTAD, UNODC, ICJ, WTO), and documented geopolitical realities. NEVER invent fake UN resolution numbers, fake treaty articles, fake dates, or fabricated statistics. If you are not 100% certain of an exact number or resolution code, cite the exact treaty provision or verified qualitative fact instead.
-2. Committee mandate accuracy: Respect the real legal powers of the committee. Only UNSC can invoke Chapter VII binding measures, sanctions, or peacekeeping mandates; UNGA committees (DISEC, SOCHUM, SPECPOL, ECOFIN, Legal), ECOSOC, and UNHRC can only recommend, urge, establish working groups, or request Secretary-General reports.
-3. Authentic foreign policy: Represent the assigned country's real diplomatic posture, strategic dependencies, treaty ratification status, regional alliances, and non-negotiable red lines—never generic Western-centric or textbook platitudes.
-4. Operational specificity: Every policy proposal must name a concrete mechanism, implementing body, verification or reporting loop, and safeguard against sovereignty overreach. Avoid empty filler like "raise awareness" or "encourage dialogue."
-5. Crisp diplomatic prose: Write with precision, concrete nouns, and speakable cadence ready for committee floor delivery.`;
+NON-NEGOTIABLE RULES:
+1. Plain, human, non-generic English:
+   - Write like a smart, confident human delegate speaking to a real room—NOT like a generic AI essay.
+   - Use simple, direct, clear words that every delegate in the room immediately understands.
+   - NEVER use overused AI words or pretentious vocabulary: avoid "delve", "underscore", "testament", "tapestry", "multifaceted", "paramount", "imperative", "beacon", "galvanize", "unwavering", "holistic", "foster", "myriad", "catalyze", "utilize", "ramifications", "mitigate", "curtail", "equitable", "intricate", "stands at a crossroads", or "in today's interconnected world".
+   - Prefer short, punchy sentences and concrete everyday words ("use" not "utilize", "fair" not "equitable", "stop" not "curtail", "effect" not "ramification", "important" not "paramount").
+2. Factual accuracy:
+   - Cite ONLY real, verifiable treaties, specific treaty articles, UN Charter chapters, real UN bodies (UNCLOS, IMO, IAEA, UNCTAD, UNODC, ICJ, WTO), real historical dates, and documented events.
+   - NEVER invent fake UN resolution numbers, fake treaty articles, or fake statistics. If an exact figure is uncertain, state the verified legal rule or plain fact instead.
+3. Committee mandate accuracy:
+   - Respect what the committee can legally do. Only UNSC can pass binding Chapter VII measures, sanctions, or peacekeeping mandates. UNGA committees, ECOSOC, and UNHRC can only recommend, urge, create working groups, or request reports.
+4. Real foreign policy:
+   - Reflect the assigned country's actual national interests, alliances, economic dependencies, treaty status, and red lines—never generic textbook platitudes.`;
 
 const DATA_DIR = path.join(__dirname, 'data');
 const SAVED_FILE = path.join(DATA_DIR, 'saved.json');
@@ -158,6 +168,25 @@ function extractJson(text) {
   }
 }
 
+function extractGroundingSources(candidate) {
+  const metadata = candidate?.groundingMetadata || {};
+  const chunks = Array.isArray(metadata.groundingChunks) ? metadata.groundingChunks : [];
+  const seen = new Set();
+  const sources = [];
+  for (const chunk of chunks) {
+    const uri = chunk?.web?.uri;
+    const title = chunk?.web?.title || uri;
+    if (uri && !seen.has(uri)) {
+      seen.add(uri);
+      sources.push({ title: String(title).trim(), url: String(uri).trim() });
+    }
+  }
+  const searchQueries = Array.isArray(metadata.webSearchQueries)
+    ? metadata.webSearchQueries.map((q) => String(q).trim()).filter(Boolean)
+    : [];
+  return { sources, searchQueries };
+}
+
 async function discoverGenerateContentModels() {
   try {
     const url = `${GEMINI_API_BASE}?key=${encodeURIComponent(GEMINI_API_KEY)}`;
@@ -178,25 +207,39 @@ async function discoverGenerateContentModels() {
   }
 }
 
-async function requestModel(model, prompt, options = {}) {
-  const { expectJson = false, temperature = 0.5, thinkingLevel = 'low' } = options;
+async function requestModel(model, contents, options = {}) {
+  const {
+    expectJson = false,
+    temperature = 0.5,
+    thinkingLevel = 'low',
+    useSearch = false,
+    systemInstruction = RESEARCH_SYSTEM_INSTRUCTION
+  } = options;
+
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
 
-  const generationConfig = {
-    temperature,
-    ...(expectJson ? { responseMimeType: 'application/json' } : {})
-  };
+  const isGemini4 = /^gemini-4/i.test(model);
+  const generationConfig = {};
 
-  if (/^gemini-4/i.test(model)) {
+  // Per Google's Gemini 4 migration guide, omit temperature on Gemini 4 models
+  if (!isGemini4) {
+    generationConfig.temperature = temperature;
+  } else {
     generationConfig.thinkingConfig = { thinkingLevel };
   }
 
+  // Avoid pairing responseMimeType=application/json with google_search tool
+  if (expectJson && !useSearch) {
+    generationConfig.responseMimeType = 'application/json';
+  }
+
   const body = {
-    systemInstruction: { parts: [{ text: RESEARCH_SYSTEM_INSTRUCTION }] },
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents,
+    generationConfig,
+    ...(useSearch ? { tools: [{ google_search: {} }] } : {})
   };
 
   const resp = await fetch(url, {
@@ -221,7 +264,8 @@ async function requestModel(model, prompt, options = {}) {
     throw new Error(msg);
   }
 
-  const text = (data?.candidates?.[0]?.content?.parts || [])
+  const candidate = data?.candidates?.[0] || {};
+  const text = (candidate?.content?.parts || [])
     .filter((p) => !p.thought && typeof p.text === 'string')
     .map((p) => p.text)
     .join('\n')
@@ -231,10 +275,16 @@ async function requestModel(model, prompt, options = {}) {
     throw new Error('Empty response from Gemini API.');
   }
 
-  return expectJson ? extractJson(text) : text;
+  const { sources, searchQueries } = extractGroundingSources(candidate);
+  return {
+    data: expectJson ? extractJson(text) : text,
+    sources,
+    searchQueries,
+    modelUsed: model
+  };
 }
 
-async function callGemini(prompt, options = {}) {
+async function callGeminiFull(promptOrContents, options = {}) {
   const opts = typeof options === 'boolean' ? { expectJson: options } : options;
   if (!GEMINI_API_KEY) {
     throw new Error(
@@ -242,13 +292,35 @@ async function callGemini(prompt, options = {}) {
     );
   }
 
+  const contents = Array.isArray(promptOrContents)
+    ? promptOrContents
+    : [{ role: 'user', parts: [{ text: String(promptOrContents) }] }];
+
   const tried = new Set();
   const errors = [];
+
+  const attemptModel = async (model) => {
+    try {
+      return await requestModel(model, contents, opts);
+    } catch (err) {
+      if (String(err.message || '').startsWith('API Key Error:')) throw err;
+      // If Google Search grounding fails on this model, retry the SAME best model without search before falling back
+      if (opts.useSearch) {
+        try {
+          return await requestModel(model, contents, { ...opts, useSearch: false });
+        } catch (retryErr) {
+          if (String(retryErr.message || '').startsWith('API Key Error:')) throw retryErr;
+          throw retryErr;
+        }
+      }
+      throw err;
+    }
+  };
 
   for (const model of MODEL_CANDIDATES) {
     tried.add(model);
     try {
-      return await requestModel(model, prompt, opts);
+      return await attemptModel(model);
     } catch (err) {
       if (String(err.message || '').startsWith('API Key Error:')) throw err;
       errors.push(`${model}: ${err.message}`);
@@ -258,7 +330,7 @@ async function callGemini(prompt, options = {}) {
   const discovered = (await discoverGenerateContentModels()).filter((m) => !tried.has(m));
   for (const model of discovered.slice(0, 3)) {
     try {
-      return await requestModel(model, prompt, opts);
+      return await attemptModel(model);
     } catch (err) {
       if (String(err.message || '').startsWith('API Key Error:')) throw err;
       errors.push(`${model}: ${err.message}`);
@@ -266,6 +338,11 @@ async function callGemini(prompt, options = {}) {
   }
 
   throw new Error(errors[0] || 'Failed to generate content from Gemini API.');
+}
+
+async function callGemini(prompt, options = {}) {
+  const res = await callGeminiFull(prompt, options);
+  return res.data;
 }
 
 const SLOT_WORDS = {
@@ -354,40 +431,82 @@ function formatPaperworkForSave(p) {
     .join('\n\n');
 }
 
+function formatResearchForSave(r) {
+  const history = (r.historicalBackground || [])
+    .map((h) => `- ${h.period}: ${h.event} (${h.whyItMatters})`)
+    .join('\n');
+  const facts = (r.keyFactsAndStats || [])
+    .map((f) => `- ${f.fact}: ${f.context}`)
+    .join('\n');
+  const laws = (r.legalFrameworks || [])
+    .map((l) => `- ${l.name}: ${l.whatItDoes} | Gap: ${l.gapOrLimit}`)
+    .join('\n');
+  const srcs = (r.sources || []).map((s) => `- ${s.title}: ${s.url}`).join('\n');
+  return [
+    `Overview:\n${r.overview || ''}`,
+    history ? `Historical Background:\n${history}` : '',
+    r.ourCountryProfile?.stance ? `Our Country Stance:\n${r.ourCountryProfile.stance}` : '',
+    laws ? `Treaties & Legal Frameworks:\n${laws}` : '',
+    facts ? `Key Facts & Numbers:\n${facts}` : '',
+    srcs ? `Sources:\n${srcs}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function formatCasePrepForSave(cp) {
+  const parts = [`Countries: ${cp.countries}`, cp.summary || ''];
+  if (cp.caseAgainst?.coreArgument) {
+    parts.push(`CASE AGAINST:\n${cp.caseAgainst.coreArgument}`);
+    const pois = (cp.caseAgainst.hardQuestions || []).map((q, i) => `${i + 1}. ${q}`).join('\n');
+    if (pois) parts.push(`Hard POIs:\n${pois}`);
+  }
+  if (cp.caseInFavor?.coreArgument) {
+    parts.push(`CASE IN FAVOR:\n${cp.caseInFavor.coreArgument}`);
+    const defs = (cp.caseInFavor.defensePoints || []).map((d, i) => `${i + 1}. ${d}`).join('\n');
+    if (defs) parts.push(`Defense Points:\n${defs}`);
+  }
+  const srcs = (cp.sources || []).map((s) => `- ${s.title}: ${s.url}`).join('\n');
+  if (srcs) parts.push(`Sources:\n${srcs}`);
+  return parts.filter(Boolean).join('\n\n');
+}
+
 const GENERATORS = {
   'mod-topics': async (body) => {
     const { country, committee, agenda } = sanitizeDelegation(body);
-    const prompt = `Build an authoritative 18-topic Moderated Caucus roadmap for:
+    const prompt = `Build an 18-topic Moderated Caucus roadmap for:
 - Delegation: ${country}
 - Committee: ${committee}
 - Agenda: ${agenda}
 
-Order the 18 topics strictly across 5 analytical phases with zero overlap or generic filler:
-- 4 with phase "Causes" (legal ambiguities, competing territorial/treaty interpretations, structural geopolitical drivers)
-- 3 with phase "Problems" (active flashpoints, miscalculation risks, missing crisis-communication or verification mechanisms)
-- 3 with phase "Effects" (quantifiable economic, energy-supply, insurance/shipping, or humanitarian spillovers, especially relevant to ${country} and developing states)
-- 3 with phase "Past Action" (specific real treaties, UN Charter instruments, IMO/UN/regional frameworks and exactly where enforcement broke down)
-- 5 with phase "Solutions" (concrete, legally sound mechanisms strictly inside ${committee}'s real mandate)
+Write every title and angle in clear, plain, sharp English—no stiff academic jargon or generic AI phrasing.
+
+Order the 18 topics strictly across 5 phases with zero overlap:
+- 4 with phase "Causes" (root disputes, legal gray areas, historical triggers)
+- 3 with phase "Problems" (active dangers, miscalculation risks, missing rules)
+- 3 with phase "Effects" (real economic, energy, trade, or human costs—especially for ${country} and developing nations)
+- 3 with phase "Past Action" (real treaties, UN actions, or regional deals and why they failed to stop the issue)
+- 5 with phase "Solutions" (practical, concrete fixes strictly inside ${committee}'s real powers)
 
 Return ONLY a JSON array of 18 objects with keys:
 - "phase": "Causes" | "Problems" | "Effects" | "Past Action" | "Solutions"
-- "title": sharp, motion-ready moderated caucus title (8–16 words)
+- "title": direct, easy-to-understand motion title (8–15 words)
 - "timing": e.g. "10m / 60s" or "9m / 45s"
-- "angle": 2 research-dense sentences naming the exact treaty/legal principle or empirical risk speeches should examine, and how ${country} should frame it to advance its national interest.`;
+- "angle": 2 plain-English sentences naming the real fact or treaty to focus on and how ${country} should angle it.`;
 
-    const raw = await callGemini(prompt, {
+    const res = await callGeminiFull(prompt, {
       expectJson: true,
       temperature: 0.45,
       thinkingLevel: 'low'
     });
-    const topics = (Array.isArray(raw) ? raw : []).map((t) => ({
+    const topics = (Array.isArray(res.data) ? res.data : []).map((t) => ({
       phase: normalizePhase(t?.phase),
       title: String(t?.title || 'Untitled Topic').trim(),
       timing: String(t?.timing || '10m / 60s').trim(),
       angle: String(t?.angle || '').trim()
     }));
     return {
-      payload: { topics },
+      payload: { topics, modelUsed: res.modelUsed },
       saved: {
         type: 'Mod Topics',
         title: `18 Mod Topics — ${country}`,
@@ -407,44 +526,182 @@ Return ONLY a JSON array of 18 objects with keys:
     const wordTarget = SLOT_WORDS[seconds];
     const isGsl = speechType.toUpperCase() === 'GSL';
 
-    const prompt = `Draft a Best-Delegate-caliber MUN speech for ${country} in ${committee}.
+    const prompt = `Write a natural, human-sounding MUN speech for ${country} in ${committee}.
 Agenda: ${agenda}
 Speech Type: ${isGsl ? "General Speakers' List (GSL) Opening Statement" : 'Moderated Caucus Speech'}${
       topic ? `\nSpecific Caucus Topic: ${topic}` : ''
     }
-Target Speaking Time: ${seconds} seconds (MUST stay strictly within ${wordTarget})
-Tone: ${tone} (Diplomatic = bridge-building, legalistic, measured; Assertive = firm, red-line driven, calling out unilateralism; Persuasive = vivid real-world hook, coalition-rallying)
+Target Speaking Time: ${seconds} seconds (MUST be strictly ${wordTarget})
+Tone: ${tone} (Diplomatic = calm, respectful, bridge-building; Assertive = firm, blunt, red-line driven; Persuasive = vivid real-life hook, rallying allies)
 
-REQUIRED STRUCTURE (4–5 crisp paragraphs separated by blank lines):
-1. Salutation: "Honourable Chair, distinguished delegates."
-2. Evidence Hook: Open with one concrete, verifiable statistic, geographic/economic reality, or treaty article naming its real source (e.g., UNCLOS Article 38, US EIA, UNCTAD, IMO, UN Charter Chapter VI). Never invent fake numbers or resolution codes.
-3. Causal Analysis & National Stake: Explain the underlying legal or strategic mechanism and link it directly to ${country}'s real national interest (economic, energy, security, or diplomatic).
-4. Policy Position & Red Line: State ${country}'s authentic foreign-policy stance and non-negotiable red line.
-5. Actionable Proposal & Close: Put forward one concrete, mandate-compliant priority for ${committee}, and ${
-      isGsl ? 'close by formally yielding your remaining time to the Chair.' : 'close with a decisive final line.'
-    }
+CRITICAL VOICE RULES:
+- Make it sound like a sharp real person speaking at a podium—NOT a generic AI speech.
+- Use clear, plain English words everyone in the room gets instantly. Cut fancy words ("delve", "paramount", "imperative", "multifaceted", "testament", "ramifications", "utilize", "foster", "mitigate").
+- Keep sentences short and rhythmic so the delegate can speak them cleanly out loud.
 
-Output ONLY the speakable speech text—no headings, no stage directions, no markdown.`;
+STRUCTURE (4–5 short paragraphs separated by blank lines):
+1. Start with: "Honourable Chair, distinguished delegates."
+2. Real Hook: One real fact, number, or treaty article with its real source (e.g., UNCLOS Article 38, EIA, UNCTAD, IMO). Never invent fake numbers or resolutions.
+3. Why it hits home: Connect the problem directly to ${country}'s real national stake (economy, energy, security, or people).
+4. Clear Stance & Proposal: State ${country}'s real red line and one practical step ${committee} can legally take.
+5. ${isGsl ? 'End by formally yielding remaining time to the Chair.' : 'End with one strong, memorable closing line.'}
 
-    const speech = await callGemini(prompt, {
+Output ONLY the speech text (no headers, no notes, no markdown).`;
+
+    const res = await callGeminiFull(prompt, {
       expectJson: false,
       temperature: 0.6,
       thinkingLevel: 'low'
     });
     return {
       payload: {
-        speech,
+        speech: res.data,
         speechType,
         topic,
         seconds,
         tone,
+        modelUsed: res.modelUsed,
         topicIndex: typeof body?.topicIndex === 'number' ? body.topicIndex : null
       },
       saved: {
         type: isGsl ? 'GSL' : 'Speech',
         title: topic ? topic : `${isGsl ? 'GSL Opening' : 'Mod Speech'} (${seconds}s, ${tone})`,
         meta: `${seconds}s • ${tone} • ${country} • ${committee}`,
-        content: speech
+        content: res.data
+      }
+    };
+  },
+
+  research: async (body) => {
+    const { country, committee, agenda } = sanitizeDelegation(body);
+    const focusNote = sanitizeText(body?.focus, '', 300);
+
+    const prompt = `Use Google Search to gather comprehensive, up-to-date, verified internet research for an MUN delegate preparing for:
+- Our Country: ${country}
+- Committee: ${committee}
+- Agenda: ${agenda}${focusNote ? `\n- Extra focus requested: ${focusNote}` : ''}
+
+Write everything in clear, plain, easy-to-understand English—no inflated jargon. Give the delegate EVERY essential piece of information they need to dominate committee.
+
+Return ONLY valid JSON (no markdown fences) with these exact keys:
+- "overview": 2–3 clear paragraphs explaining the agenda, why it is urgent today, and the main divide in the international community.
+- "historicalBackground": array of 6–8 chronological objects { "period": "Year or Era", "event": "What happened", "whyItMatters": "1–2 plain sentences on why this still shapes today's debate" }
+- "ourCountryProfile": object with keys:
+  - "stance": 2–3 clear sentences on ${country}'s official position on this agenda
+  - "keyInterests": array of 4 concrete economic, security, or diplomatic interests of ${country}
+  - "pastActions": array of 4 real past actions, statements, votes, or treaties involving ${country}
+  - "alliesAndRivals": 2–3 sentences mapping who ${country} can work with and who pushes against it
+  - "redLines": array of 3 things ${country} will NEVER accept in a resolution
+  - "vulnerabilities": array of 3 criticisms other countries might throw at ${country} (and how to handle them)
+- "legalFrameworks": array of 5 real treaties, UN Charter articles, UN resolutions, or international bodies relevant to the topic: { "name": "Name", "whatItDoes": "Plain-English explanation", "gapOrLimit": "Why it hasn't fully solved the issue" }
+- "keyFactsAndStats": array of 6 verified facts or statistics from real sources: { "fact": "Short headline number or fact", "context": "1–2 sentences naming the source/organization and why it matters in debate" }`;
+
+    const res = await callGeminiFull(prompt, {
+      expectJson: true,
+      temperature: 0.35,
+      thinkingLevel: 'medium',
+      useSearch: true
+    });
+
+    const raw = res.data || {};
+    const research = {
+      overview: String(raw.overview || ''),
+      historicalBackground: Array.isArray(raw.historicalBackground) ? raw.historicalBackground : [],
+      ourCountryProfile: {
+        stance: String(raw.ourCountryProfile?.stance || ''),
+        keyInterests: Array.isArray(raw.ourCountryProfile?.keyInterests) ? raw.ourCountryProfile.keyInterests : [],
+        pastActions: Array.isArray(raw.ourCountryProfile?.pastActions) ? raw.ourCountryProfile.pastActions : [],
+        alliesAndRivals: String(raw.ourCountryProfile?.alliesAndRivals || ''),
+        redLines: Array.isArray(raw.ourCountryProfile?.redLines) ? raw.ourCountryProfile.redLines : [],
+        vulnerabilities: Array.isArray(raw.ourCountryProfile?.vulnerabilities) ? raw.ourCountryProfile.vulnerabilities : []
+      },
+      legalFrameworks: Array.isArray(raw.legalFrameworks) ? raw.legalFrameworks : [],
+      keyFactsAndStats: Array.isArray(raw.keyFactsAndStats) ? raw.keyFactsAndStats : [],
+      sources: res.sources || [],
+      searchQueries: res.searchQueries || [],
+      modelUsed: res.modelUsed
+    };
+
+    return {
+      payload: { research },
+      saved: {
+        type: 'Research Vault',
+        title: `Full Research — ${country} on ${agenda.slice(0, 65)}`,
+        meta: `${committee} • ${research.sources.length} live sources`,
+        content: formatResearchForSave(research)
+      }
+    };
+  },
+
+  'case-prep': async (body) => {
+    const { country, committee, agenda } = sanitizeDelegation(body);
+    const targetCountries = sanitizeText(body?.targetCountries, 'United States', 200);
+    const rawMode = String(body?.stanceMode || 'both').toLowerCase();
+    const stanceMode = ['against', 'favor', 'both'].includes(rawMode) ? rawMode : 'both';
+    const focus = sanitizeText(body?.focus, '', 300);
+
+    const prompt = `Use Google Search to build a deep, plain-English MUN Case Prep file for our delegation (${country}) in ${committee} on "${agenda}".
+Selected Country/Countries: ${targetCountries}
+Case Mode: ${
+      stanceMode === 'against'
+        ? 'CASE AGAINST ONLY (expose contradictions, weak spots, and attack points)'
+        : stanceMode === 'favor'
+          ? 'CASE IN FAVOR ONLY (defend them, highlight shared goals, and build a coalition)'
+          : 'BOTH — build a full Case Against AND a full Case In Favor so we can either challenge or ally with them'
+    }${focus ? `\nSpecific Angle / Focus: ${focus}` : ''}
+
+Use plain, direct, sharp English—no overly fancy words or generic AI fluff. Ground every point in real treaties, real votes, and documented facts.
+
+Return ONLY valid JSON (no markdown fences) with keys:
+- "countries": "${targetCountries}"
+- "stanceMode": "${stanceMode}"
+- "summary": 2–3 clear sentences explaining ${targetCountries}'s real role on this agenda and how they affect ${country}
+- "caseAgainst": ${
+      stanceMode === 'favor'
+        ? 'null'
+        : `{
+    "coreArgument": "2–3 direct sentences summarizing the strongest case against ${targetCountries}",
+    "contradictions": [ 4 objects { "point": "Short bold claim", "proof": "2 plain sentences with real historical/treaty/voting proof" } ],
+    "hardQuestions": [ 4 short, sharp Points of Information (each under 18 words, plain English) ],
+    "counterTheirDefense": [ 3 objects { "theirExcuse": "What ${targetCountries} will likely say to defend itself", "yourReply": "Your 1–2 sentence plain-English counterpunch" } ]
+  }`
+    }
+- "caseInFavor": ${
+      stanceMode === 'against'
+        ? 'null'
+        : `{
+    "coreArgument": "2–3 direct sentences summarizing the strongest case in favor of working with or defending ${targetCountries}",
+    "sharedInterests": [ 3 objects { "point": "Shared goal or strength", "proof": "2 plain sentences with real diplomatic/economic proof" } ],
+    "defensePoints": [ 3 clear ways to defend ${targetCountries} if another bloc attacks them on the floor ],
+    "jointProposals": [ 3 concrete clauses or ideas ${country} and ${targetCountries} could co-sponsor together ]
+  }`
+    }`;
+
+    const res = await callGeminiFull(prompt, {
+      expectJson: true,
+      temperature: 0.35,
+      thinkingLevel: 'medium',
+      useSearch: true
+    });
+
+    const raw = res.data || {};
+    const casePrep = {
+      countries: raw.countries || targetCountries,
+      stanceMode,
+      summary: String(raw.summary || ''),
+      caseAgainst: raw.caseAgainst || null,
+      caseInFavor: raw.caseInFavor || null,
+      sources: res.sources || [],
+      modelUsed: res.modelUsed
+    };
+
+    return {
+      payload: { casePrep },
+      saved: {
+        type: 'Case Prep',
+        title: `Case Prep (${stanceMode}) — ${casePrep.countries}`,
+        meta: `${country} • ${committee} • ${casePrep.sources.length} sources`,
+        content: formatCasePrepForSave(casePrep)
       }
     };
   },
@@ -456,37 +713,36 @@ Output ONLY the speakable speech text—no headings, no stage directions, no mar
     const pillars = [3, 4, 5, 6].includes(rawPillars) ? rawPillars : 5;
     const focus = sanitizeText(body?.focus, 'Whole agenda', 250);
 
-    const prompt = `Design a deeply researched, committee-defensible MUN solution architecture for ${country} in ${committee} on "${agenda}".
+    const prompt = `Design a practical, committee-defensible MUN solution framework for ${country} in ${committee} on "${agenda}".
 Mode: ${
       mode === 'acronym'
-        ? `Memorable ${pillars}-letter Acronym Framework (exactly ${pillars} pillars whose first letters spell a real, diplomatic acronym)`
+        ? `Memorable ${pillars}-letter Acronym Framework (exactly ${pillars} pillars whose first letters spell a clean, easy-to-remember word)`
         : `Comprehensive ${pillars}-Pillar Non-Acronym Policy Framework (exactly ${pillars} pillars numbered 01 to 0${pillars})`
     }
 Focus area: ${focus}
 
-QUALITY BAR FOR EVERY PILLAR:
-- Name a concrete operational mechanism (e.g., maritime deconfliction hotline, AIS transponders, joint verification cell, insurance risk pool, UNSG reporting window).
-- Name the real implementing UN/regional body (e.g., IMO, UNSC subsidiary body, GCC, IORA, UNCTAD, IAEA) and how compliance/funding works without violating sovereignty.
-- Cite real legal basis where relevant (UN Charter articles, UNCLOS, SOLAS, etc.).
+Write in clear, direct, plain English—no inflated corporate or AI jargon. Each pillar must name a real mechanism, a real implementing UN/regional body, and how it works without breaking sovereignty.
 
 Return ONLY valid JSON with keys:
-- "name": framework title (include the acronym if acronym mode)
-- "tagline": 1 crisp sentence explaining the strategic logic
-- "mandateCheck": 2 sentences verifying every pillar fits ${committee}'s exact UN Charter / legal authority (distinguishing binding vs. recommendatory powers)
-- "redLineCheck": 2 sentences verifying full alignment with ${country}'s real foreign-policy red lines and regional balance
-- "items": array of exactly ${pillars} objects with keys "badge" (single uppercase letter for acronym, or "01".."0${pillars}" for comprehensive), "title" (concise pillar title), "detail" (2–3 concrete sentences specifying mechanism, implementing body, and verification/safeguard).`;
+- "name": framework title
+- "tagline": 1 plain sentence explaining the big idea
+- "mandateCheck": 2 clear sentences verifying every pillar fits ${committee}'s real legal authority
+- "redLineCheck": 2 clear sentences verifying it protects ${country}'s real foreign-policy red lines
+- "items": array of exactly ${pillars} objects with keys "badge" (single uppercase letter or "01".."0${pillars}"), "title", "detail" (2–3 concrete, plain-English sentences).`;
 
-    const raw = await callGemini(prompt, {
+    const res = await callGeminiFull(prompt, {
       expectJson: true,
       temperature: 0.45,
       thinkingLevel: 'medium'
     });
+    const raw = res.data || {};
     const framework = {
       name: raw?.name || 'Solution Framework',
       tagline: raw?.tagline || '',
       mandateCheck: raw?.mandateCheck || '',
       redLineCheck: raw?.redLineCheck || '',
-      items: Array.isArray(raw?.items) ? raw.items : []
+      items: Array.isArray(raw?.items) ? raw.items : [],
+      modelUsed: res.modelUsed
     };
     return {
       payload: { framework },
@@ -503,31 +759,29 @@ Return ONLY valid JSON with keys:
     const { country, committee, agenda } = sanitizeDelegation(body);
     const targetCountry = sanitizeText(body?.targetCountry, 'United States', 100);
 
-    const prompt = `Prepare a rigorous MUN opposition-research and rebuttal dossier for ${country} in ${committee} on "${agenda}", targeting ${targetCountry}.
-
-RESEARCH REQUIREMENTS:
-- Ground the dossier in ${targetCountry}'s real, documented foreign-policy record, treaty ratification status (e.g., whether it ratified UNCLOS or key conventions), real UN voting patterns, military/sanctions posture, and strategic contradictions on this agenda.
-- Every Point of Information (POI) must be a razor-sharp single question (strictly under 20 words) that exposes a concrete contradiction or forces an uncomfortable commitment—never generic questions.
-- The Right of Reply must be a calm, surgical, 35-second (70–85 word) diplomatic rebuttal from ${country} that turns ${targetCountry}'s likely attack back onto international law and multilateralism.
+    const prompt = `Prepare a sharp, plain-English MUN rebuttal dossier for ${country} in ${committee} on "${agenda}", targeting ${targetCountry}.
+Use clear, spoken English—no overly fancy words. Ground every point in ${targetCountry}'s real record, treaties, and contradictions.
 
 Return ONLY valid JSON with keys:
 - "target": "${targetCountry}"
-- "role": concise label of ${targetCountry}'s committee/geopolitical role (e.g., "P5 Member • Maritime Coalition Lead")
-- "record": 3–4 dense sentences detailing ${targetCountry}'s documented stance, treaty/voting record, and top 2 rhetorical vulnerabilities
-- "pois": array of 4 sharp, single-sentence Points of Information (each under 20 words)
-- "rightOfReply": a 35-second (70–85 word) formal diplomatic Right-of-Reply draft from ${country}.`;
+- "role": short label of ${targetCountry}'s committee role
+- "record": 3 clear sentences summarizing ${targetCountry}'s real stance, voting/treaty record, and top 2 weak spots
+- "pois": array of 4 sharp, plain-English single-sentence Points of Information (each under 18 words)
+- "rightOfReply": a 35-second (70–85 word) calm, direct diplomatic Right-of-Reply draft from ${country}.`;
 
-    const raw = await callGemini(prompt, {
+    const res = await callGeminiFull(prompt, {
       expectJson: true,
       temperature: 0.4,
       thinkingLevel: 'medium'
     });
+    const raw = res.data || {};
     const dossier = {
       target: raw?.target || targetCountry,
       role: raw?.role || 'Committee Delegation',
       record: raw?.record || '',
       pois: Array.isArray(raw?.pois) ? raw.pois : [],
-      rightOfReply: raw?.rightOfReply || ''
+      rightOfReply: raw?.rightOfReply || '',
+      modelUsed: res.modelUsed
     };
     return {
       payload: { dossier },
@@ -548,34 +802,34 @@ Return ONLY valid JSON with keys:
     const otherSignatories = sanitizeText(body?.otherSignatories, '', 400);
     const notes = sanitizeText(body?.notes, '', 4500);
 
-    const prompt = `Draft an award-winning Harvard MUN ${docType} (Number ${docNumber}) led by ${mainSubmitters} in ${committee} on "${agenda}".
+    const prompt = `Draft a formal Harvard MUN ${docType} (Number ${docNumber}) led by ${mainSubmitters} in ${committee} on "${agenda}".
 ${otherSignatories ? `Preferred signatories: ${otherSignatories}\n` : ''}${
-      notes ? `Incorporate and synthesize these saved speeches/frameworks from the delegate's prep:\n${notes}\n` : ''
+      notes ? `Incorporate these saved speeches/frameworks:\n${notes}\n` : ''
     }
-HARVARD MUN DRAFTING STANDARDS:
-- Preambulatory clauses: 5 distinct, standard italicized phrases (e.g., "Reaffirming", "Guided by", "Deeply concerned by", "Recognizing", "Emphasizing") citing real legal instruments (UN Charter, UNCLOS, IMO conventions, verified principles)—never fake resolution numbers.
-- Operative clauses: 6 concrete, numbered clauses with authoritative verbs strictly matching ${committee}'s real mandate (only UNSC may use "Decides" or binding Chapter VII language; other committees use "Calls upon", "Urges", "Recommends", "Requests", "Encourages"). Include specific implementing bodies, reporting timelines, verification mechanisms, and review/sunset clauses.
+Keep clauses legally accurate, concrete, and readable—only UNSC may use binding Chapter VII verbs like "Decides"; other committees must use "Calls upon", "Urges", "Recommends", "Requests". Never invent fake resolution numbers.
 
 Return ONLY valid JSON with keys:
 - "docType": "${docType}"
 - "docNumber": "${docNumber}"
-- "sponsors": comma-separated plausible allied sponsors starting with ${mainSubmitters}
-- "signatories": comma-separated plausible signatories${otherSignatories ? ` including ${otherSignatories}` : ''}
+- "sponsors": comma-separated sponsors starting with ${mainSubmitters}
+- "signatories": comma-separated signatories${otherSignatories ? ` including ${otherSignatories}` : ''}
 - "preamb": array of 5 objects { "verb": "Preambulatory phrase", "text": "clause text without trailing comma" }
-- "operative": array of 6 objects { "verb": "Operative action verb", "text": "detailed, actionable clause text without trailing semicolon or period" }`;
+- "operative": array of 6 objects { "verb": "Operative action verb", "text": "concrete clause text without trailing semicolon or period" }`;
 
-    const raw = await callGemini(prompt, {
+    const res = await callGeminiFull(prompt, {
       expectJson: true,
       temperature: 0.4,
       thinkingLevel: 'medium'
     });
+    const raw = res.data || {};
     const paperwork = {
       docType: raw?.docType || docType,
       docNumber: raw?.docNumber || docNumber,
       sponsors: raw?.sponsors || mainSubmitters,
       signatories: raw?.signatories || otherSignatories,
       preamb: Array.isArray(raw?.preamb) ? raw.preamb : [],
-      operative: Array.isArray(raw?.operative) ? raw.operative : []
+      operative: Array.isArray(raw?.operative) ? raw.operative : [],
+      modelUsed: res.modelUsed
     };
     return {
       payload: { paperwork },
@@ -599,7 +853,8 @@ function startBackgroundJob(type, body) {
     speechType: body?.speechType || null,
     topicIndex: typeof body?.topicIndex === 'number' ? body.topicIndex : null,
     topic: body?.topic ? String(body.topic).slice(0, 120) : null,
-    targetCountry: body?.targetCountry ? String(body.targetCountry).slice(0, 80) : null
+    targetCountry: body?.targetCountry ? String(body.targetCountry).slice(0, 80) : null,
+    targetCountries: body?.targetCountries ? String(body.targetCountries).slice(0, 120) : null
   };
 
   const job = upsertJob({
@@ -643,7 +898,60 @@ function startBackgroundJob(type, body) {
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, hasApiKey: Boolean(GEMINI_API_KEY), models: MODEL_CANDIDATES });
+  res.json({
+    ok: true,
+    hasApiKey: Boolean(GEMINI_API_KEY),
+    primaryModel: MODEL_CANDIDATES[0],
+    models: MODEL_CANDIDATES
+  });
+});
+
+app.post('/api/chat', async (req, res) => {
+  try {
+    const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+    const { country, committee, agenda } = sanitizeDelegation(req.body?.delegation || req.body);
+    const useWebSearch = req.body?.useWebSearch !== false;
+
+    const contents = rawMessages
+      .slice(-16)
+      .map((m) => ({
+        role: m?.role === 'model' ? 'model' : 'user',
+        parts: [{ text: String(m?.text || '').trim().slice(0, 4000) }]
+      }))
+      .filter((m) => m.parts[0].text.length > 0);
+
+    if (!contents.length) {
+      return res.status(400).json({ error: 'Please type a message first.' });
+    }
+
+    const chatSystemInstruction = `${RESEARCH_SYSTEM_INSTRUCTION}
+
+ACTIVE DELEGATION CONTEXT:
+- Country: ${country}
+- Committee: ${committee}
+- Agenda: ${agenda}
+
+CHAT BEHAVIOR:
+- Answer any question the delegate asks—fact checks, quick POIs, speech rewrites, mod ideas, country research, or MUN rules.
+- Keep answers direct, clear, and easy to read. Use plain English without fancy words.
+- When using Google Search, stick to real verified facts.`;
+
+    const result = await callGeminiFull(contents, {
+      expectJson: false,
+      temperature: 0.55,
+      thinkingLevel: 'low',
+      useSearch: useWebSearch,
+      systemInstruction: chatSystemInstruction
+    });
+
+    res.json({
+      reply: result.data,
+      modelUsed: result.modelUsed,
+      sources: result.sources || []
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.get('/api/jobs', (_req, res) => {
@@ -707,4 +1015,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, startBackgroundJob, extractJson, sanitizeDelegation };
+module.exports = { app, startBackgroundJob, extractJson, sanitizeDelegation, extractGroundingSources };
