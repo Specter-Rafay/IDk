@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 // ---------------------------------------------------------------------------
-// Configuration & Supported Gemini Model Catalog (Google AI Pro + AI Studio)
+// Configuration
 // ---------------------------------------------------------------------------
 
 function envInt(name, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
@@ -16,10 +16,10 @@ function envInt(name, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {})
 
 const PORT = envInt('PORT', 3000, { min: 1, max: 65535 });
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
+const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_TIMEOUT_MS = envInt('GEMINI_TIMEOUT_MS', 120_000, { min: 10_000 });
-const GEMINI_MAX_RETRIES = envInt('GEMINI_MAX_RETRIES', 1, { max: 5 });
-const GEMINI_ALLOW_FALLBACK = process.env.GEMINI_ALLOW_FALLBACK !== 'false';
+const GEMINI_MAX_RETRIES = envInt('GEMINI_MAX_RETRIES', 2, { max: 5 });
 const RESEARCH_TWO_STAGE = process.env.RESEARCH_TWO_STAGE !== 'false';
 const RATE_LIMIT_WINDOW_MS = envInt('RATE_LIMIT_WINDOW_MS', 10 * 60_000, { min: 1_000 });
 const RATE_LIMIT_MAX = envInt('RATE_LIMIT_MAX', 40, { min: 1 });
@@ -32,212 +32,6 @@ const MAX_SAVED = 200;
 const MAX_JOBS = 60;
 const MAX_SAVED_CONTENT = 250_000;
 const MAX_SOURCES = 25;
-
-// All current, non-deprecated Gemini text & research models accessible with a
-// Google AI Pro subscription (via claimed monthly AI Studio API credits) + Free tier.
-const MODEL_CATALOG = {
-  'gemini-4-neon': {
-    id: 'gemini-4-neon',
-    label: 'Gemini 4 Neon',
-    tier: 'pro',
-    role: 'Frontier intelligence with fast end-to-end research & synthesis',
-    thinkingLevels: ['low', 'medium', 'high', 'xhigh'],
-    defaultThinking: 'high',
-    supportsSearch: true,
-    supportsUrlContext: true
-  },
-  'gemini-4-carbon': {
-    id: 'gemini-4-carbon',
-    label: 'Gemini 4 Carbon',
-    tier: 'pro-credits',
-    role: 'Strongest frontier reasoning for deep legal & strategic analysis',
-    thinkingLevels: ['low', 'medium', 'high'],
-    defaultThinking: 'medium',
-    supportsSearch: true,
-    supportsUrlContext: true
-  },
-  'gemini-4-hydrogen': {
-    id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen',
-    tier: 'all',
-    role: 'Fast, balanced Gemini 4 default for web research, speeches & chat',
-    thinkingLevels: ['low', 'medium', 'high', 'xhigh'],
-    defaultThinking: 'high',
-    supportsSearch: true,
-    supportsUrlContext: true
-  },
-  'gemini-3.8-flash': {
-    id: 'gemini-3.8-flash',
-    label: 'Gemini 3.8 Flash',
-    tier: 'all',
-    role: 'Strong Gemini 3 workhorse with high reasoning accuracy',
-    thinkingLevels: ['low', 'medium', 'high'],
-    defaultThinking: 'medium',
-    supportsSearch: true,
-    supportsUrlContext: true
-  },
-  'gemini-3.1-pro-preview': {
-    id: 'gemini-3.1-pro-preview',
-    label: 'Gemini 3.1 Pro (Preview)',
-    tier: 'pro-credits',
-    role: 'Gemini 3 Pro reasoning preview model',
-    thinkingLevels: ['low', 'medium', 'high'],
-    defaultThinking: 'high',
-    supportsSearch: true,
-    supportsUrlContext: true
-  },
-  'gemini-3.6-flash': {
-    id: 'gemini-3.6-flash',
-    label: 'Gemini 3.6 Flash',
-    tier: 'all',
-    role: 'Efficient multi-step Flash model',
-    thinkingLevels: ['minimal', 'low', 'medium', 'high'],
-    defaultThinking: 'medium',
-    supportsSearch: true,
-    supportsUrlContext: true
-  },
-  'gemini-3.5-flash-lite': {
-    id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite',
-    tier: 'all',
-    role: 'Fastest low-cost Gemini 3.5 fallback model',
-    thinkingLevels: ['minimal', 'low', 'medium', 'high'],
-    defaultThinking: 'minimal',
-    supportsSearch: true,
-    supportsUrlContext: true
-  },
-  'gemini-3.1-flash-lite': {
-    id: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash-Lite',
-    tier: 'all',
-    role: 'Ultra-low-cost high-throughput fallback model',
-    thinkingLevels: ['minimal', 'low', 'medium', 'high'],
-    defaultThinking: 'minimal',
-    supportsSearch: true,
-    supportsUrlContext: true
-  },
-  'gemini-3-flash-preview': {
-    id: 'gemini-3-flash-preview',
-    label: 'Gemini 3 Flash (Preview)',
-    tier: 'all',
-    role: 'Gemini 3 Flash preview model',
-    thinkingLevels: ['minimal', 'low', 'medium', 'high'],
-    defaultThinking: 'high',
-    supportsSearch: true,
-    supportsUrlContext: true
-  }
-};
-
-// Transparently upgrade retired/deprecated model strings instead of failing.
-const DEPRECATED_MODEL_ALIASES = {
-  'gemini-4-argon': 'gemini-4-carbon',
-  'gemini-2.5-pro': 'gemini-3.8-flash',
-  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
-  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
-  'gemini-2.0-flash': 'gemini-4-hydrogen',
-  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
-  'gemini-1.5-pro': 'gemini-4-neon',
-  'gemini-1.5-flash': 'gemini-4-hydrogen'
-};
-
-function normalizeModelId(raw) {
-  const clean = String(raw || '').trim().toLowerCase().replace(/^models\//, '');
-  if (!clean || clean === 'auto') return 'auto';
-  if (DEPRECATED_MODEL_ALIASES[clean]) return DEPRECATED_MODEL_ALIASES[clean];
-  if (MODEL_CATALOG[clean]) return clean;
-  if (/^gemini-(1\.5|2\.0|2\.5)-/.test(clean)) return 'gemini-4-hydrogen';
-  return null;
-}
-
-const DEFAULT_DEEP_ORDER = [
-  'gemini-4-neon',
-  'gemini-4-carbon',
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'gemini-3.1-pro-preview',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3-flash-preview'
-];
-
-const DEFAULT_FAST_ORDER = [
-  'gemini-4-hydrogen',
-  'gemini-4-neon',
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3-flash-preview',
-  'gemini-4-carbon',
-  'gemini-3.1-pro-preview'
-];
-
-const ENV_PINNED_MODEL = normalizeModelId(process.env.GEMINI_MODEL || 'auto') || 'auto';
-const GEMINI_RESEARCH_MODEL =
-  normalizeModelId(process.env.GEMINI_RESEARCH_MODEL) === 'auto' || !normalizeModelId(process.env.GEMINI_RESEARCH_MODEL)
-    ? 'gemini-4-neon'
-    : normalizeModelId(process.env.GEMINI_RESEARCH_MODEL);
-const GEMINI_FAST_MODEL =
-  normalizeModelId(process.env.GEMINI_FAST_MODEL) === 'auto' || !normalizeModelId(process.env.GEMINI_FAST_MODEL)
-    ? 'gemini-4-hydrogen'
-    : normalizeModelId(process.env.GEMINI_FAST_MODEL);
-const GEMINI_MODEL = ENV_PINNED_MODEL === 'auto' ? GEMINI_RESEARCH_MODEL : ENV_PINNED_MODEL;
-
-const ENV_FALLBACK_LIST = String(process.env.GEMINI_FALLBACK_MODELS || '')
-  .split(',')
-  .map((m) => normalizeModelId(m))
-  .filter((m) => m && m !== 'auto');
-
-function resolveModelChain({ requestedModel = null, taskTier = 'fast' } = {}) {
-  const reqNorm = requestedModel ? normalizeModelId(requestedModel) : null;
-  if (requestedModel && !reqNorm) {
-    throw new HttpError(
-      400,
-      `Unsupported model "${requestedModel}". Choose "auto" or one of: ${Object.keys(MODEL_CATALOG).join(', ')}.`
-    );
-  }
-
-  const baseOrder =
-    ENV_FALLBACK_LIST.length
-      ? ENV_FALLBACK_LIST
-      : taskTier === 'deep'
-        ? [GEMINI_RESEARCH_MODEL, ...DEFAULT_DEEP_ORDER]
-        : [GEMINI_FAST_MODEL, ...DEFAULT_FAST_ORDER];
-
-  const primary =
-    reqNorm && reqNorm !== 'auto'
-      ? reqNorm
-      : ENV_PINNED_MODEL !== 'auto'
-        ? ENV_PINNED_MODEL
-        : baseOrder[0];
-
-  const unique = [];
-  const add = (id) => {
-    if (id && MODEL_CATALOG[id] && !unique.includes(id)) unique.push(id);
-  };
-  add(primary);
-  if (GEMINI_ALLOW_FALLBACK) {
-    for (const id of baseOrder) add(id);
-  }
-  return unique;
-}
-
-const THINKING_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh'];
-
-function clampThinkingLevel(modelId, requested = 'medium') {
-  const spec = MODEL_CATALOG[modelId] || MODEL_CATALOG['gemini-4-hydrogen'];
-  const allowed = spec.thinkingLevels;
-  const req = String(requested || spec.defaultThinking).toLowerCase();
-  if (allowed.includes(req)) return req;
-  const idx = THINKING_ORDER.indexOf(req);
-  if (idx === -1) return spec.defaultThinking;
-  // Walk down first for unsupported upper levels (e.g. xhigh -> high on Carbon/3.x),
-  // otherwise walk up (e.g. minimal -> low on Gemini 4 / 3.8 Flash).
-  for (let i = idx - 1; i >= 0; i -= 1) if (allowed.includes(THINKING_ORDER[i])) return THINKING_ORDER[i];
-  for (let i = idx + 1; i < THINKING_ORDER.length; i += 1) if (allowed.includes(THINKING_ORDER[i])) return THINKING_ORDER[i];
-  return spec.defaultThinking;
-}
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -267,18 +61,13 @@ NON-NEGOTIABLE RULES:
 // ---------------------------------------------------------------------------
 
 class HttpError extends Error {
-  constructor(
-    status,
-    message,
-    { retryable = false, upstreamStatus = null, isApiKeyError = false, modelUnavailable = false } = {}
-  ) {
+  constructor(status, message, { retryable = false, upstreamStatus = null, isApiKeyError = false } = {}) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     this.retryable = retryable;
     this.upstreamStatus = upstreamStatus;
     this.isApiKeyError = isApiKeyError;
-    this.modelUnavailable = modelUnavailable;
   }
 }
 
@@ -437,6 +226,7 @@ function extractGroundingSources(candidate) {
     if (uri) webSources.push({ title: String(chunk.web.title || '').trim(), url: String(uri).trim() });
   }
 
+  // Also capture pages opened directly by the URL Context tool.
   const urlMeta =
     candidate?.urlContextMetadata?.urlMetadata ||
     candidate?.urlContextMetadata?.url_metadata ||
@@ -458,7 +248,7 @@ function splitOverviewAndDetailed(text) {
 }
 
 // ---------------------------------------------------------------------------
-// Strict JSON Schemas (supported across Gemini 4 & Gemini 3)
+// Strict JSON Schemas (Gemini 4 Hydrogen)
 // ---------------------------------------------------------------------------
 
 const S_STR = { type: 'string' };
@@ -539,39 +329,34 @@ function buildCasePrepSchema(stanceMode) {
 }
 
 // ---------------------------------------------------------------------------
-// Multi-Model Gemini Client (smart routing, thinking clamping & failover)
+// Gemini client (strictly gemini-4-hydrogen + automatic fallback ladder)
 // ---------------------------------------------------------------------------
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const BLOCKED_FINISH_REASONS = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII']);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function requestModel(modelId, contents, options = {}) {
-  const spec = MODEL_CATALOG[modelId] || MODEL_CATALOG['gemini-4-hydrogen'];
+async function requestHydrogen(contents, options = {}) {
   const {
     expectJson = false,
     jsonSchema = null,
     enforceJsonMime = expectJson,
-    thinkingLevel = spec.defaultThinking,
+    thinkingLevel = 'low',
     useSearch = false,
     useUrlContext = false,
     systemInstruction = buildResearchSystemInstruction()
   } = options;
 
-  const effectiveThinking = clampThinkingLevel(modelId, thinkingLevel);
-  const effectiveSearch = Boolean(useSearch && spec.supportsSearch);
-  const effectiveUrlContext = Boolean(useUrlContext && spec.supportsUrlContext);
-
-  const url = `${GEMINI_API_BASE}/${encodeURIComponent(modelId)}:generateContent`;
-  const generationConfig = { thinkingConfig: { thinkingLevel: effectiveThinking } };
+  const url = `${GEMINI_API_BASE}/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
+  const generationConfig = { thinkingConfig: { thinkingLevel } };
   if (expectJson && enforceJsonMime) {
     generationConfig.responseMimeType = 'application/json';
     if (jsonSchema) generationConfig.responseJsonSchema = jsonSchema;
   }
 
   const tools = [];
-  if (effectiveSearch) tools.push({ googleSearch: {} });
-  if (effectiveUrlContext) tools.push({ urlContext: {} });
+  if (useSearch) tools.push({ googleSearch: {} });
+  if (useUrlContext) tools.push({ urlContext: {} });
 
   const body = {
     systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -590,9 +375,7 @@ async function requestModel(modelId, contents, options = {}) {
     });
   } catch (err) {
     if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-      throw new HttpError(504, `${modelId} took longer than ${Math.round(GEMINI_TIMEOUT_MS / 1000)}s.`, {
-        modelUnavailable: true
-      });
+      throw new HttpError(504, `${GEMINI_MODEL} took longer than ${Math.round(GEMINI_TIMEOUT_MS / 1000)}s. Please try again.`);
     }
     throw new HttpError(502, `Could not reach the Gemini API: ${err?.message || err}`, { retryable: true });
   }
@@ -602,7 +385,7 @@ async function requestModel(modelId, contents, options = {}) {
   try {
     data = JSON.parse(rawText);
   } catch {
-    throw new HttpError(502, `Unexpected response from ${modelId} (HTTP ${resp.status}).`, {
+    throw new HttpError(502, `Unexpected response from ${GEMINI_MODEL} (HTTP ${resp.status}).`, {
       retryable: RETRYABLE_STATUS.has(resp.status),
       upstreamStatus: resp.status
     });
@@ -610,30 +393,18 @@ async function requestModel(modelId, contents, options = {}) {
 
   if (!resp.ok) {
     const msg = data?.error?.message || `Gemini API HTTP ${resp.status}`;
-    const isInvalidKey =
-      resp.status === 401 ||
-      /api[_ ]?key.*(invalid|not valid|expired|missing|revoked)|API_KEY_INVALID/i.test(msg);
-    if (isInvalidKey) {
+    if (resp.status === 401 || resp.status === 403 || /api key/i.test(msg)) {
       throw new HttpError(500, `API Key Error: ${msg}`, { upstreamStatus: resp.status, isApiKeyError: true });
     }
-    // 403/404/429/503 on a specific model (e.g., paid-only model on free key, or per-model quota/overload)
-    // triggers automatic failover to the next model in the catalog.
-    const modelUnavailable =
-      resp.status === 403 ||
-      resp.status === 404 ||
-      resp.status === 429 ||
-      resp.status === 503 ||
-      /billing|paid tier|quota|not found|not supported for generateContent|permission/i.test(msg);
-    throw new HttpError(resp.status === 429 ? 429 : 502, `${modelId}: ${msg}`, {
-      retryable: RETRYABLE_STATUS.has(resp.status) && !modelUnavailable,
-      upstreamStatus: resp.status,
-      modelUnavailable
+    throw new HttpError(resp.status === 429 ? 429 : 502, `${GEMINI_MODEL}: ${msg}`, {
+      retryable: RETRYABLE_STATUS.has(resp.status),
+      upstreamStatus: resp.status
     });
   }
 
   const blockReason = data?.promptFeedback?.blockReason;
   if (blockReason) {
-    throw new HttpError(422, `The request was blocked by safety filters (${blockReason}). Try rephrasing it.`);
+    throw new HttpError(422, `The request was blocked by the model's safety filters (${blockReason}). Try rephrasing it.`);
   }
 
   const candidate = data?.candidates?.[0] || {};
@@ -646,9 +417,9 @@ async function requestModel(modelId, contents, options = {}) {
 
   if (!text) {
     if (BLOCKED_FINISH_REASONS.has(finishReason)) {
-      throw new HttpError(422, `The response was blocked by safety filters (${finishReason}). Try rephrasing it.`);
+      throw new HttpError(422, `The response was blocked by the model's safety filters (${finishReason}). Try rephrasing it.`);
     }
-    throw new HttpError(502, `Empty response from ${modelId}${finishReason ? ` (${finishReason})` : ''}.`, {
+    throw new HttpError(502, `Empty response from ${GEMINI_MODEL}${finishReason ? ` (${finishReason})` : ''}.`, {
       retryable: true
     });
   }
@@ -664,14 +435,7 @@ async function requestModel(modelId, contents, options = {}) {
   }
 
   const { sources, searchQueries } = extractGroundingSources(candidate);
-  return {
-    data: parsed,
-    sources,
-    searchQueries,
-    modelUsed: modelId,
-    thinkingUsed: effectiveThinking,
-    usedSearch: effectiveSearch
-  };
+  return { data: parsed, sources, searchQueries, modelUsed: GEMINI_MODEL, usedSearch: useSearch };
 }
 
 async function withRetries(fn, maxRetries = GEMINI_MAX_RETRIES) {
@@ -680,47 +444,27 @@ async function withRetries(fn, maxRetries = GEMINI_MAX_RETRIES) {
       return await fn();
     } catch (err) {
       if (!err?.retryable || attempt >= maxRetries) throw err;
-      const delay = Math.min(6_000, 1_000 * 2 ** attempt) + Math.floor(Math.random() * 400);
-      console.warn(`[gemini] ${err.message} — retrying in ${delay}ms`);
+      const delay = Math.min(8_000, 1_000 * 2 ** attempt) + Math.floor(Math.random() * 400);
+      console.warn(`[gemini] ${err.message} — retrying in ${delay}ms (attempt ${attempt + 2}/${maxRetries + 1})`);
       await sleep(delay);
     }
   }
 }
 
-const isHardStop = (err) => Boolean(err?.isApiKeyError || err?.status === 422);
+const isFatalWithoutFallback = (err) =>
+  Boolean(
+    err?.isApiKeyError ||
+      err?.upstreamStatus === 429 ||
+      err?.upstreamStatus === 503 ||
+      [422, 503, 504].includes(err?.status)
+  );
 
 /**
- * Calls a single model with a clean tool/schema degradation ladder:
- *   1. Requested tools + strict JSON schema
- *   2. If 400 on tools + schema: keep tools, parse JSON via prompt + extractJson
+ * Automatic degradation ladder for Gemini 4 tool + schema combinations:
+ *   1. Requested options (e.g. googleSearch + urlContext + responseJsonSchema)
+ *   2. If tools + JSON schema rejected: keep tools, parse JSON via prompt + extractJson
  *   3. If urlContext fails: drop urlContext, keep googleSearch
- *   4. Last resort (only if search tool itself rejects): no search, restore strict JSON schema
- */
-async function callSingleModelWithToolFallback(modelId, contents, opts) {
-  const plans = [opts];
-  const hasTools = Boolean(opts.useSearch || opts.useUrlContext);
-  if (opts.expectJson && hasTools) plans.push({ ...opts, enforceJsonMime: false, jsonSchema: null });
-  if (opts.useUrlContext && opts.useSearch) plans.push({ ...opts, useUrlContext: false, enforceJsonMime: false, jsonSchema: null });
-  if (hasTools) plans.push({ ...opts, useSearch: false, useUrlContext: false, enforceJsonMime: Boolean(opts.expectJson) });
-
-  let lastErr;
-  for (let i = 0; i < plans.length; i += 1) {
-    try {
-      return await withRetries(() => requestModel(modelId, contents, plans[i]), i === 0 ? GEMINI_MAX_RETRIES : 0);
-    } catch (err) {
-      lastErr = err;
-      // Stop tool degradation immediately on invalid key, safety block, or model-level unavailability (403/404/429/503/504).
-      if (isHardStop(err) || err.modelUnavailable || i === plans.length - 1) throw err;
-      console.warn(`[gemini:${modelId}] Tool plan ${i + 1} failed (${err.message}); trying plan ${i + 2}.`);
-    }
-  }
-  throw lastErr;
-}
-
-/**
- * Runs across the resolved model chain (e.g. gemini-4-neon -> gemini-4-carbon ->
- * gemini-4-hydrogen -> gemini-3.8-flash -> ...), automatically failing over if a
- * model hits quota, tier limits, overload, or unavailability.
+ *   4. Last resort (if search itself errors): no search tool, restore strict JSON schema
  */
 async function callGeminiFull(promptOrContents, options = {}) {
   const opts = typeof options === 'boolean' ? { expectJson: options } : { ...options };
@@ -732,20 +476,20 @@ async function callGeminiFull(promptOrContents, options = {}) {
     ? promptOrContents
     : [{ role: 'user', parts: [{ text: String(promptOrContents) }] }];
 
-  const modelsToTry = resolveModelChain({
-    requestedModel: opts.model,
-    taskTier: opts.taskTier || 'fast'
-  });
+  const plans = [opts];
+  const hasTools = Boolean(opts.useSearch || opts.useUrlContext);
+  if (opts.expectJson && hasTools) plans.push({ ...opts, enforceJsonMime: false, jsonSchema: null });
+  if (opts.useUrlContext && opts.useSearch) plans.push({ ...opts, useUrlContext: false, enforceJsonMime: false, jsonSchema: null });
+  if (hasTools) plans.push({ ...opts, useSearch: false, useUrlContext: false, enforceJsonMime: Boolean(opts.expectJson) });
 
   let lastErr;
-  for (let i = 0; i < modelsToTry.length; i += 1) {
-    const modelId = modelsToTry[i];
+  for (let i = 0; i < plans.length; i += 1) {
     try {
-      return await callSingleModelWithToolFallback(modelId, contents, opts);
+      return await withRetries(() => requestHydrogen(contents, plans[i]), i === 0 ? GEMINI_MAX_RETRIES : 1);
     } catch (err) {
       lastErr = err;
-      if (isHardStop(err) || i === modelsToTry.length - 1) throw err;
-      console.warn(`[gemini] ${modelId} unavailable (${err.message}); failing over to ${modelsToTry[i + 1]}.`);
+      if (isFatalWithoutFallback(err) || i === plans.length - 1) throw err;
+      console.warn(`[gemini] Step ${i + 1} failed (${err.message}); trying fallback step ${i + 2}.`);
     }
   }
   throw lastErr;
@@ -889,27 +633,15 @@ function formatCasePrepForSave(cp) {
 }
 
 // ---------------------------------------------------------------------------
-// Two-stage Deep Research engine
-//   Stage 1 (fast tier: Hydrogen -> Neon -> ...): live Google Search + URL Context
-//   Stage 2 (deep tier: Neon -> Carbon -> Hydrogen -> ...): high-thinking synthesis
+// Two-stage Deep Research engine (Stage 1: live evidence; Stage 2: synthesis)
 // ---------------------------------------------------------------------------
 
-async function runTwoStageResearch({
-  evidencePrompt,
-  synthesisPromptBuilder,
-  singleStagePrompt,
-  jsonSchema,
-  model,
-  thinkingLevel,
-  onStage
-}) {
+async function runTwoStageResearch({ evidencePrompt, synthesisPromptBuilder, singleStagePrompt, jsonSchema, onStage }) {
   if (!RESEARCH_TWO_STAGE) {
     return callGeminiFull(singleStagePrompt, {
-      model,
-      taskTier: 'deep',
       expectJson: true,
       jsonSchema,
-      thinkingLevel: thinkingLevel || 'high',
+      thinkingLevel: 'high',
       useSearch: true,
       useUrlContext: true
     });
@@ -919,15 +651,13 @@ async function runTwoStageResearch({
   try {
     onStage?.('Searching live sources and primary documents');
     evidenceRes = await callGeminiFull(evidencePrompt, {
-      model,
-      taskTier: 'fast',
       expectJson: false,
       thinkingLevel: 'medium',
       useSearch: true,
       useUrlContext: true
     });
   } catch (err) {
-    if (isHardStop(err)) throw err;
+    if (isFatalWithoutFallback(err)) throw err;
     console.warn(`[research] Stage 1 failed (${err.message}); falling back to single-stage search.`);
   }
 
@@ -935,11 +665,9 @@ async function runTwoStageResearch({
     onStage?.('Synthesizing verified MUN briefing');
     const needSearchInStage2 = !evidenceRes.sources?.length;
     const synthRes = await callGeminiFull(synthesisPromptBuilder(evidenceRes.data), {
-      model,
-      taskTier: 'deep',
       expectJson: true,
       jsonSchema,
-      thinkingLevel: thinkingLevel || 'high',
+      thinkingLevel: 'high',
       useSearch: needSearchInStage2,
       useUrlContext: false
     });
@@ -948,18 +676,15 @@ async function runTwoStageResearch({
       sources: mergeSources(evidenceRes.sources, synthRes.sources),
       searchQueries: mergeStrings(evidenceRes.searchQueries, synthRes.searchQueries),
       modelUsed: synthRes.modelUsed,
-      evidenceModelUsed: evidenceRes.modelUsed,
       usedSearch: Boolean(evidenceRes.usedSearch || synthRes.usedSearch)
     };
   }
 
   onStage?.('Running live research');
   return callGeminiFull(singleStagePrompt, {
-    model,
-    taskTier: 'deep',
     expectJson: true,
     jsonSchema,
-    thinkingLevel: thinkingLevel || 'high',
+    thinkingLevel: 'high',
     useSearch: true,
     useUrlContext: true
   });
@@ -993,11 +718,9 @@ Return ONLY a JSON array of 18 objects with keys:
 - "angle": 2 plain-English sentences naming the real verified fact, treaty article, or recent event to focus on and how ${country} should steer the caucus.`;
 
     const res = await callGeminiFull(prompt, {
-      model: body?.model,
-      taskTier: 'fast',
       expectJson: true,
       jsonSchema: SCHEMAS.modTopics,
-      thinkingLevel: body?.thinkingLevel || 'low',
+      thinkingLevel: 'low',
       useSearch: true
     });
     const list = Array.isArray(res.data) ? res.data : asArray(res.data?.topics);
@@ -1013,7 +736,7 @@ Return ONLY a JSON array of 18 objects with keys:
       saved: {
         type: 'Mod Topics',
         title: `${topics.length} Mod Topics — ${country}`,
-        meta: `${committee} • ${agenda} • ${res.modelUsed}`,
+        meta: `${committee} • ${agenda}`,
         content: formatModTopicsForSave(topics)
       }
     };
@@ -1049,13 +772,7 @@ STRUCTURE (4–5 short paragraphs separated by blank lines):
 
 Output ONLY the speech text (no headers, no notes, no markdown, no citation brackets).`;
 
-    const res = await callGeminiFull(prompt, {
-      model: body?.model,
-      taskTier: 'fast',
-      expectJson: false,
-      thinkingLevel: body?.thinkingLevel || 'low',
-      useSearch: true
-    });
+    const res = await callGeminiFull(prompt, { expectJson: false, thinkingLevel: 'low', useSearch: true });
     return {
       payload: {
         speech: res.data,
@@ -1070,7 +787,7 @@ Output ONLY the speech text (no headers, no notes, no markdown, no citation brac
       saved: {
         type: isGsl ? 'GSL' : 'Speech',
         title: topic || `${isGsl ? 'GSL Opening' : 'Mod Speech'} (${seconds}s, ${tone})`,
-        meta: `${seconds}s • ${tone} • ${country} • ${committee} • ${res.modelUsed}`,
+        meta: `${seconds}s • ${tone} • ${country} • ${committee}`,
         content: res.data
       }
     };
@@ -1139,8 +856,6 @@ Return ONLY valid JSON matching the exact schema with these keys:
         `Below is a freshly gathered, live-verified research dossier (date: ${todayIso()}). Audit it carefully—keep ONLY verified facts, dates, articles, resolutions, and statistics, and drop anything uncertain.\n\n=== VERIFIED EVIDENCE DOSSIER ===\n${dossier}\n=== END DOSSIER ===\n\n${outputSpec}`,
       singleStagePrompt: `Today is ${todayIso()}. Use Google Search and URL context to research deeply, then:\n\n${outputSpec}`,
       jsonSchema: SCHEMAS.research,
-      model: body?.model,
-      thinkingLevel: body?.thinkingLevel || 'high',
       onStage
     });
 
@@ -1163,8 +878,7 @@ Return ONLY valid JSON matching the exact schema with these keys:
       sources: res.sources || [],
       searchQueries: res.searchQueries || [],
       usedSearch: res.usedSearch,
-      modelUsed: res.modelUsed,
-      evidenceModelUsed: res.evidenceModelUsed || res.modelUsed
+      modelUsed: res.modelUsed
     };
 
     return {
@@ -1240,8 +954,6 @@ Return ONLY valid JSON with keys:
         `Below is a freshly gathered, live-verified intelligence dossier (date: ${todayIso()}). Keep ONLY verified facts, votes, treaties, and dates.\n\n=== VERIFIED EVIDENCE DOSSIER ===\n${dossier}\n=== END DOSSIER ===\n\n${outputSpec}`,
       singleStagePrompt: `Today is ${todayIso()}. Use Google Search and URL context to verify real treaties, votes, and recent events, then:\n\n${outputSpec}`,
       jsonSchema: buildCasePrepSchema(stanceMode),
-      model: body?.model,
-      thinkingLevel: body?.thinkingLevel || 'high',
       onStage
     });
 
@@ -1256,8 +968,7 @@ Return ONLY valid JSON with keys:
       sources: res.sources || [],
       searchQueries: res.searchQueries || [],
       usedSearch: res.usedSearch,
-      modelUsed: res.modelUsed,
-      evidenceModelUsed: res.evidenceModelUsed || res.modelUsed
+      modelUsed: res.modelUsed
     };
 
     return {
@@ -1299,11 +1010,9 @@ Return ONLY valid JSON with keys:
 - "items": array of exactly ${pillars} objects with keys "badge" (single uppercase letter or "01".."0${pillars}"), "title", "detail" (3–4 concrete, plain-English sentences).`;
 
     const res = await callGeminiFull(prompt, {
-      model: body?.model,
-      taskTier: 'deep',
       expectJson: true,
       jsonSchema: SCHEMAS.solutions,
-      thinkingLevel: body?.thinkingLevel || 'high',
+      thinkingLevel: 'high',
       useSearch: true
     });
     const raw = res.data || {};
@@ -1321,7 +1030,7 @@ Return ONLY valid JSON with keys:
       saved: {
         type: 'Framework',
         title: framework.name,
-        meta: `${country} • ${committee} • ${pillars} pillars • ${res.modelUsed}`,
+        meta: `${country} • ${committee} • ${pillars} pillars`,
         content: formatFrameworkForSave(framework)
       }
     };
@@ -1342,11 +1051,9 @@ Return ONLY valid JSON with keys:
 - "rightOfReply": a 35-second (70–85 word) calm, direct diplomatic Right-of-Reply draft from ${country}.`;
 
     const res = await callGeminiFull(prompt, {
-      model: body?.model,
-      taskTier: 'deep',
       expectJson: true,
       jsonSchema: SCHEMAS.rebuttal,
-      thinkingLevel: body?.thinkingLevel || 'high',
+      thinkingLevel: 'high',
       useSearch: true,
       useUrlContext: true
     });
@@ -1365,7 +1072,7 @@ Return ONLY valid JSON with keys:
       saved: {
         type: 'Rebuttal',
         title: `Rebuttal vs ${dossier.target}`,
-        meta: `${country} • ${committee} • ${res.modelUsed}`,
+        meta: `${country} • ${committee}`,
         content: formatDossierForSave(dossier)
       }
     };
@@ -1395,11 +1102,9 @@ Return ONLY valid JSON with keys:
 - "operative": array of 7 objects { "verb": "Operative action verb", "text": "concrete, implementable clause text without trailing semicolon or period" }`;
 
     const res = await callGeminiFull(prompt, {
-      model: body?.model,
-      taskTier: 'deep',
       expectJson: true,
       jsonSchema: SCHEMAS.paperwork,
-      thinkingLevel: body?.thinkingLevel || 'high',
+      thinkingLevel: 'high',
       useSearch: true
     });
     const raw = res.data || {};
@@ -1418,7 +1123,7 @@ Return ONLY valid JSON with keys:
       saved: {
         type: paperwork.docType,
         title: `${paperwork.docType} ${paperwork.docNumber} — ${country}`,
-        meta: `${committee} • Sponsors: ${paperwork.sponsors} • ${res.modelUsed}`,
+        meta: `${committee} • Sponsors: ${paperwork.sponsors}`,
         content: formatPaperworkForSave(paperwork)
       }
     };
@@ -1435,16 +1140,13 @@ function startBackgroundJob(type, body = {}) {
   if (activeJobCount >= MAX_CONCURRENT_JOBS) {
     throw new HttpError(429, 'The server is busy with other generations. Please try again in a moment.');
   }
-  // Fail fast on an invalid requested model before enqueuing a job.
-  if (body?.model) resolveModelChain({ requestedModel: body.model });
 
   const jobMeta = {
     speechType: body?.speechType ? String(body.speechType).slice(0, 40) : null,
     topicIndex: optionalIndex(body?.topicIndex),
     topic: body?.topic ? String(body.topic).slice(0, 120) : null,
     targetCountry: body?.targetCountry ? String(body.targetCountry).slice(0, 80) : null,
-    targetCountries: body?.targetCountries ? String(body.targetCountries).slice(0, 120) : null,
-    requestedModel: body?.model ? String(body.model).slice(0, 60) : 'auto'
+    targetCountries: body?.targetCountries ? String(body.targetCountries).slice(0, 120) : null
   };
 
   let job = upsertJob({
@@ -1634,25 +1336,11 @@ const aiLimiter = createRateLimiter({ windowMs: RATE_LIMIT_WINDOW_MS, max: RATE_
 const requireKnownType = (status, error) => (req, res, next) =>
   Object.prototype.hasOwnProperty.call(GENERATORS, req.params.type) ? next() : res.status(status).json({ error });
 
-app.get('/api/models', (_req, res) => {
-  res.json({
-    defaultMode: ENV_PINNED_MODEL,
-    researchModel: GEMINI_RESEARCH_MODEL,
-    fastModel: GEMINI_FAST_MODEL,
-    fallbackEnabled: GEMINI_ALLOW_FALLBACK,
-    models: Object.values(MODEL_CATALOG)
-  });
-});
-
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     hasApiKey: Boolean(GEMINI_API_KEY),
     model: GEMINI_MODEL,
-    mode: ENV_PINNED_MODEL,
-    researchModel: GEMINI_RESEARCH_MODEL,
-    fastModel: GEMINI_FAST_MODEL,
-    supportedModels: Object.keys(MODEL_CATALOG),
     activeJobs: activeJobCount,
     twoStageResearch: RESEARCH_TWO_STAGE
   });
@@ -1667,12 +1355,9 @@ app.post(
 
     const delegation = sanitizeDelegation(req.body?.delegation || req.body);
     const useSearch = req.body?.useWebSearch !== false;
-    const isDeep = Boolean(req.body?.deep);
     const result = await callGeminiFull(contents, {
-      model: req.body?.model,
-      taskTier: isDeep ? 'deep' : 'fast',
       expectJson: false,
-      thinkingLevel: req.body?.thinkingLevel || (isDeep ? 'high' : 'medium'),
+      thinkingLevel: req.body?.deep ? 'high' : 'medium',
       useSearch,
       useUrlContext: useSearch,
       systemInstruction: buildChatSystemInstruction(delegation)
@@ -1763,9 +1448,7 @@ if (require.main === module) {
     console.warn('[config] GEMINI_API_KEY is not set — AI routes will return 503 until it is added.');
   }
   const server = app.listen(PORT, () => {
-    console.log(
-      `Placard Studio server running on port ${PORT} (mode: ${ENV_PINNED_MODEL}, deep: ${GEMINI_RESEARCH_MODEL}, fast: ${GEMINI_FAST_MODEL}, fallback: ${GEMINI_ALLOW_FALLBACK})`
-    );
+    console.log(`Placard Studio server running on port ${PORT} (${GEMINI_MODEL}, two-stage research: ${RESEARCH_TWO_STAGE})`);
   });
   const shutdown = (signal) => {
     console.log(`${signal} received, shutting down...`);
@@ -1779,11 +1462,7 @@ if (require.main === module) {
 module.exports = {
   app,
   GEMINI_MODEL,
-  MODEL_CATALOG,
   HttpError,
-  resolveModelChain,
-  clampThinkingLevel,
-  normalizeModelId,
   startBackgroundJob,
   callGeminiFull,
   extractJson,
