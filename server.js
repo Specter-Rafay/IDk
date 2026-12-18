@@ -6,6 +6,7 @@ const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
+const GEMINI_MODEL = 'gemini-4-hydrogen';
 const GEMINI_API_BASE = [
   'https:',
   '',
@@ -13,21 +14,6 @@ const GEMINI_API_BASE = [
   'v1beta',
   'models'
 ].join('/');
-
-// Best available model first (Gemini 4 Hydrogen is the strongest free-tier Gemini 4 model;
-// set GEMINI_MODEL=gemini-4-carbon or gemini-4-neon if using a paid API key).
-// Other models are used ONLY if the primary model fails or is down.
-const MODEL_CANDIDATES = Array.from(
-  new Set(
-    [
-      (process.env.GEMINI_MODEL || '').trim(),
-      'gemini-4-hydrogen',
-      'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-3.6-flash'
-    ].filter(Boolean)
-  )
-);
 
 const RESEARCH_SYSTEM_INSTRUCTION = `You are a sharp, experienced Model United Nations (MUN) strategist and United Nations legal researcher.
 
@@ -187,50 +173,33 @@ function extractGroundingSources(candidate) {
   return { sources, searchQueries };
 }
 
-async function discoverGenerateContentModels() {
-  try {
-    const url = `${GEMINI_API_BASE}?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-    const resp = await fetch(url);
-    if (!resp.ok) return [];
-    const data = await resp.json();
-    return (data.models || [])
-      .filter(
-        (m) =>
-          Array.isArray(m.supportedGenerationMethods) &&
-          m.supportedGenerationMethods.includes('generateContent') &&
-          /^models\/gemini-/i.test(m.name || '') &&
-          !/(tts|image|audio|embedding|transcribe|robotics|computer-use)/i.test(m.name || '')
-      )
-      .map((m) => m.name.replace(/^models\//, ''));
-  } catch {
-    return [];
+function splitOverviewAndDetailed(text) {
+  const raw = String(text || '').trim();
+  const overviewMatch = raw.match(/===OVERVIEW===([\s\S]*?)===DETAILED===/i);
+  if (overviewMatch) {
+    const overview = overviewMatch[1].trim();
+    const detailed = raw.slice(raw.toUpperCase().indexOf('===DETAILED===') + '===DETAILED==='.length).trim();
+    return { overview, detailed };
   }
+  return { overview: '', detailed: raw };
 }
 
-async function requestModel(model, contents, options = {}) {
+async function requestHydrogen(contents, options = {}) {
   const {
     expectJson = false,
-    temperature = 0.5,
     thinkingLevel = 'low',
     useSearch = false,
     systemInstruction = RESEARCH_SYSTEM_INSTRUCTION
   } = options;
 
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(
-    model
+    GEMINI_MODEL
   )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
 
-  const isGemini4 = /^gemini-4/i.test(model);
-  const generationConfig = {};
+  const generationConfig = {
+    thinkingConfig: { thinkingLevel }
+  };
 
-  // Per Google's Gemini 4 migration guide, omit temperature on Gemini 4 models
-  if (!isGemini4) {
-    generationConfig.temperature = temperature;
-  } else {
-    generationConfig.thinkingConfig = { thinkingLevel };
-  }
-
-  // Avoid pairing responseMimeType=application/json with google_search tool
   if (expectJson && !useSearch) {
     generationConfig.responseMimeType = 'application/json';
   }
@@ -253,7 +222,7 @@ async function requestModel(model, contents, options = {}) {
   try {
     data = JSON.parse(rawText);
   } catch {
-    throw new Error(`Unexpected response from Gemini (${resp.status})`);
+    throw new Error(`Unexpected response from ${GEMINI_MODEL} (${resp.status})`);
   }
 
   if (!resp.ok) {
@@ -261,7 +230,7 @@ async function requestModel(model, contents, options = {}) {
     if (resp.status === 401 || resp.status === 403 || /api key/i.test(msg)) {
       throw new Error(`API Key Error: ${msg}`);
     }
-    throw new Error(msg);
+    throw new Error(`${GEMINI_MODEL}: ${msg}`);
   }
 
   const candidate = data?.candidates?.[0] || {};
@@ -272,7 +241,7 @@ async function requestModel(model, contents, options = {}) {
     .trim();
 
   if (!text) {
-    throw new Error('Empty response from Gemini API.');
+    throw new Error(`Empty response from ${GEMINI_MODEL}.`);
   }
 
   const { sources, searchQueries } = extractGroundingSources(candidate);
@@ -280,7 +249,7 @@ async function requestModel(model, contents, options = {}) {
     data: expectJson ? extractJson(text) : text,
     sources,
     searchQueries,
-    modelUsed: model
+    modelUsed: GEMINI_MODEL
   };
 }
 
@@ -296,53 +265,16 @@ async function callGeminiFull(promptOrContents, options = {}) {
     ? promptOrContents
     : [{ role: 'user', parts: [{ text: String(promptOrContents) }] }];
 
-  const tried = new Set();
-  const errors = [];
-
-  const attemptModel = async (model) => {
-    try {
-      return await requestModel(model, contents, opts);
-    } catch (err) {
-      if (String(err.message || '').startsWith('API Key Error:')) throw err;
-      // If Google Search grounding fails on this model, retry the SAME best model without search before falling back
-      if (opts.useSearch) {
-        try {
-          return await requestModel(model, contents, { ...opts, useSearch: false });
-        } catch (retryErr) {
-          if (String(retryErr.message || '').startsWith('API Key Error:')) throw retryErr;
-          throw retryErr;
-        }
-      }
-      throw err;
+  try {
+    return await requestHydrogen(contents, opts);
+  } catch (err) {
+    if (String(err.message || '').startsWith('API Key Error:')) throw err;
+    // Stay strictly on gemini-4-hydrogen: only retry without google_search if search tool errored
+    if (opts.useSearch) {
+      return await requestHydrogen(contents, { ...opts, useSearch: false });
     }
-  };
-
-  for (const model of MODEL_CANDIDATES) {
-    tried.add(model);
-    try {
-      return await attemptModel(model);
-    } catch (err) {
-      if (String(err.message || '').startsWith('API Key Error:')) throw err;
-      errors.push(`${model}: ${err.message}`);
-    }
+    throw err;
   }
-
-  const discovered = (await discoverGenerateContentModels()).filter((m) => !tried.has(m));
-  for (const model of discovered.slice(0, 3)) {
-    try {
-      return await attemptModel(model);
-    } catch (err) {
-      if (String(err.message || '').startsWith('API Key Error:')) throw err;
-      errors.push(`${model}: ${err.message}`);
-    }
-  }
-
-  throw new Error(errors[0] || 'Failed to generate content from Gemini API.');
-}
-
-async function callGemini(prompt, options = {}) {
-  const res = await callGeminiFull(prompt, options);
-  return res.data;
 }
 
 const SLOT_WORDS = {
@@ -443,19 +375,24 @@ function formatResearchForSave(r) {
     .join('\n');
   const srcs = (r.sources || []).map((s) => `- ${s.title}: ${s.url}`).join('\n');
   return [
-    `Overview:\n${r.overview || ''}`,
-    history ? `Historical Background:\n${history}` : '',
-    r.ourCountryProfile?.stance ? `Our Country Stance:\n${r.ourCountryProfile.stance}` : '',
-    laws ? `Treaties & Legal Frameworks:\n${laws}` : '',
-    facts ? `Key Facts & Numbers:\n${facts}` : '',
-    srcs ? `Sources:\n${srcs}` : ''
+    `QUICK OVERVIEW:\n${r.overview || ''}`,
+    r.detailedAnalysis ? `DETAILED ANALYSIS:\n${r.detailedAnalysis}` : '',
+    history ? `HISTORICAL BACKGROUND:\n${history}` : '',
+    r.ourCountryProfile?.stance ? `OUR COUNTRY STANCE:\n${r.ourCountryProfile.stance}` : '',
+    laws ? `TREATIES & LEGAL FRAMEWORKS:\n${laws}` : '',
+    facts ? `KEY FACTS & NUMBERS:\n${facts}` : '',
+    srcs ? `SOURCES:\n${srcs}` : ''
   ]
     .filter(Boolean)
     .join('\n\n');
 }
 
 function formatCasePrepForSave(cp) {
-  const parts = [`Countries: ${cp.countries}`, cp.summary || ''];
+  const parts = [
+    `Countries: ${cp.countries}`,
+    `QUICK OVERVIEW:\n${cp.overview || ''}`,
+    cp.detailedAnalysis ? `DETAILED ANALYSIS:\n${cp.detailedAnalysis}` : ''
+  ];
   if (cp.caseAgainst?.coreArgument) {
     parts.push(`CASE AGAINST:\n${cp.caseAgainst.coreArgument}`);
     const pois = (cp.caseAgainst.hardQuestions || []).map((q, i) => `${i + 1}. ${q}`).join('\n');
@@ -496,7 +433,6 @@ Return ONLY a JSON array of 18 objects with keys:
 
     const res = await callGeminiFull(prompt, {
       expectJson: true,
-      temperature: 0.45,
       thinkingLevel: 'low'
     });
     const topics = (Array.isArray(res.data) ? res.data : []).map((t) => ({
@@ -550,7 +486,6 @@ Output ONLY the speech text (no headers, no notes, no markdown).`;
 
     const res = await callGeminiFull(prompt, {
       expectJson: false,
-      temperature: 0.6,
       thinkingLevel: 'low'
     });
     return {
@@ -576,29 +511,29 @@ Output ONLY the speech text (no headers, no notes, no markdown).`;
     const { country, committee, agenda } = sanitizeDelegation(body);
     const focusNote = sanitizeText(body?.focus, '', 300);
 
-    const prompt = `Use Google Search to gather comprehensive, up-to-date, verified internet research for an MUN delegate preparing for:
+    const prompt = `Use Google Search to compile BOTH a concise Quick Overview AND an exhaustive, deeply detailed research briefing for an MUN delegate preparing for:
 - Our Country: ${country}
 - Committee: ${committee}
 - Agenda: ${agenda}${focusNote ? `\n- Extra focus requested: ${focusNote}` : ''}
 
-Write everything in clear, plain, easy-to-understand English—no inflated jargon. Give the delegate EVERY essential piece of information they need to dominate committee.
+Write everything in clear, plain, easy-to-understand English—no inflated jargon or generic AI filler.
 
 Return ONLY valid JSON (no markdown fences) with these exact keys:
-- "overview": 2–3 clear paragraphs explaining the agenda, why it is urgent today, and the main divide in the international community.
-- "historicalBackground": array of 6–8 chronological objects { "period": "Year or Era", "event": "What happened", "whyItMatters": "1–2 plain sentences on why this still shapes today's debate" }
+- "overview": A crisp 2-paragraph quick summary (120–160 words) giving the bottom line of the agenda, the main clash between countries, and where ${country} stands.
+- "detailedAnalysis": A thorough, multi-paragraph deep dive (450–650 words separated by blank lines) walking through every major dimension of the crisis: root causes, current ground reality, legal/treaty disputes, economic & security ripple effects, major bloc positions, and exactly how ${country} can win the debate.
+- "historicalBackground": array of 7–9 chronological objects { "period": "Year or Era", "event": "What happened", "whyItMatters": "2 plain sentences on why this still shapes today's debate" }
 - "ourCountryProfile": object with keys:
-  - "stance": 2–3 clear sentences on ${country}'s official position on this agenda
-  - "keyInterests": array of 4 concrete economic, security, or diplomatic interests of ${country}
-  - "pastActions": array of 4 real past actions, statements, votes, or treaties involving ${country}
-  - "alliesAndRivals": 2–3 sentences mapping who ${country} can work with and who pushes against it
-  - "redLines": array of 3 things ${country} will NEVER accept in a resolution
-  - "vulnerabilities": array of 3 criticisms other countries might throw at ${country} (and how to handle them)
-- "legalFrameworks": array of 5 real treaties, UN Charter articles, UN resolutions, or international bodies relevant to the topic: { "name": "Name", "whatItDoes": "Plain-English explanation", "gapOrLimit": "Why it hasn't fully solved the issue" }
-- "keyFactsAndStats": array of 6 verified facts or statistics from real sources: { "fact": "Short headline number or fact", "context": "1–2 sentences naming the source/organization and why it matters in debate" }`;
+  - "stance": 3–4 clear sentences on ${country}'s official position and diplomatic strategy
+  - "keyInterests": array of 5 concrete economic, security, or diplomatic interests of ${country}
+  - "pastActions": array of 5 real past actions, statements, votes, or treaties involving ${country}
+  - "alliesAndRivals": 3–4 sentences mapping who ${country} can partner with, who will oppose it, and swing delegations to win over
+  - "redLines": array of 4 things ${country} will NEVER accept in a resolution
+  - "vulnerabilities": array of 4 criticisms other countries might throw at ${country} AND the exact counter-point to answer each
+- "legalFrameworks": array of 6 real treaties, UN Charter articles, UN resolutions, or international bodies relevant to the topic: { "name": "Name", "whatItDoes": "Plain-English explanation", "gapOrLimit": "Why it hasn't fully solved the issue" }
+- "keyFactsAndStats": array of 8 verified facts or statistics from real sources: { "fact": "Short headline number or fact", "context": "1–2 sentences naming the source/organization and how to use it in a speech" }`;
 
     const res = await callGeminiFull(prompt, {
       expectJson: true,
-      temperature: 0.35,
       thinkingLevel: 'medium',
       useSearch: true
     });
@@ -606,6 +541,7 @@ Return ONLY valid JSON (no markdown fences) with these exact keys:
     const raw = res.data || {};
     const research = {
       overview: String(raw.overview || ''),
+      detailedAnalysis: String(raw.detailedAnalysis || ''),
       historicalBackground: Array.isArray(raw.historicalBackground) ? raw.historicalBackground : [],
       ourCountryProfile: {
         stance: String(raw.ourCountryProfile?.stance || ''),
@@ -627,7 +563,7 @@ Return ONLY valid JSON (no markdown fences) with these exact keys:
       saved: {
         type: 'Research Vault',
         title: `Full Research — ${country} on ${agenda.slice(0, 65)}`,
-        meta: `${committee} • ${research.sources.length} live sources`,
+        meta: `${committee} • ${research.sources.length} live sources • ${GEMINI_MODEL}`,
         content: formatResearchForSave(research)
       }
     };
@@ -640,7 +576,7 @@ Return ONLY valid JSON (no markdown fences) with these exact keys:
     const stanceMode = ['against', 'favor', 'both'].includes(rawMode) ? rawMode : 'both';
     const focus = sanitizeText(body?.focus, '', 300);
 
-    const prompt = `Use Google Search to build a deep, plain-English MUN Case Prep file for our delegation (${country}) in ${committee} on "${agenda}".
+    const prompt = `Use Google Search to build BOTH a quick overview AND a deep, detailed MUN Case Prep file for our delegation (${country}) in ${committee} on "${agenda}".
 Selected Country/Countries: ${targetCountries}
 Case Mode: ${
       stanceMode === 'against'
@@ -655,31 +591,31 @@ Use plain, direct, sharp English—no overly fancy words or generic AI fluff. Gr
 Return ONLY valid JSON (no markdown fences) with keys:
 - "countries": "${targetCountries}"
 - "stanceMode": "${stanceMode}"
-- "summary": 2–3 clear sentences explaining ${targetCountries}'s real role on this agenda and how they affect ${country}
+- "overview": 2–3 crisp sentences summarizing ${targetCountries}'s role on this agenda and the bottom-line angle for ${country}
+- "detailedAnalysis": 3–4 thorough paragraphs (350–500 words separated by blank lines) breaking down ${targetCountries}'s real history on this topic, their domestic/geopolitical motives, their treaty and voting record, how they will behave in committee, and the exact tactical playbook for ${country}
 - "caseAgainst": ${
       stanceMode === 'favor'
         ? 'null'
         : `{
-    "coreArgument": "2–3 direct sentences summarizing the strongest case against ${targetCountries}",
-    "contradictions": [ 4 objects { "point": "Short bold claim", "proof": "2 plain sentences with real historical/treaty/voting proof" } ],
-    "hardQuestions": [ 4 short, sharp Points of Information (each under 18 words, plain English) ],
-    "counterTheirDefense": [ 3 objects { "theirExcuse": "What ${targetCountries} will likely say to defend itself", "yourReply": "Your 1–2 sentence plain-English counterpunch" } ]
+    "coreArgument": "3 direct sentences summarizing the strongest case against ${targetCountries}",
+    "contradictions": [ 5 objects { "point": "Short bold claim", "proof": "2–3 plain sentences with real historical/treaty/voting proof" } ],
+    "hardQuestions": [ 5 short, sharp Points of Information (each under 18 words, plain English) ],
+    "counterTheirDefense": [ 4 objects { "theirExcuse": "What ${targetCountries} will likely say to defend itself", "yourReply": "Your 2-sentence plain-English counterpunch" } ]
   }`
     }
 - "caseInFavor": ${
       stanceMode === 'against'
         ? 'null'
         : `{
-    "coreArgument": "2–3 direct sentences summarizing the strongest case in favor of working with or defending ${targetCountries}",
-    "sharedInterests": [ 3 objects { "point": "Shared goal or strength", "proof": "2 plain sentences with real diplomatic/economic proof" } ],
-    "defensePoints": [ 3 clear ways to defend ${targetCountries} if another bloc attacks them on the floor ],
-    "jointProposals": [ 3 concrete clauses or ideas ${country} and ${targetCountries} could co-sponsor together ]
+    "coreArgument": "3 direct sentences summarizing the strongest case in favor of working with or defending ${targetCountries}",
+    "sharedInterests": [ 4 objects { "point": "Shared goal or strength", "proof": "2–3 plain sentences with real diplomatic/economic proof" } ],
+    "defensePoints": [ 4 clear ways to defend ${targetCountries} if another bloc attacks them on the floor ],
+    "jointProposals": [ 4 concrete clauses or ideas ${country} and ${targetCountries} could co-sponsor together ]
   }`
     }`;
 
     const res = await callGeminiFull(prompt, {
       expectJson: true,
-      temperature: 0.35,
       thinkingLevel: 'medium',
       useSearch: true
     });
@@ -688,7 +624,8 @@ Return ONLY valid JSON (no markdown fences) with keys:
     const casePrep = {
       countries: raw.countries || targetCountries,
       stanceMode,
-      summary: String(raw.summary || ''),
+      overview: String(raw.overview || raw.summary || ''),
+      detailedAnalysis: String(raw.detailedAnalysis || ''),
       caseAgainst: raw.caseAgainst || null,
       caseInFavor: raw.caseInFavor || null,
       sources: res.sources || [],
@@ -700,7 +637,7 @@ Return ONLY valid JSON (no markdown fences) with keys:
       saved: {
         type: 'Case Prep',
         title: `Case Prep (${stanceMode}) — ${casePrep.countries}`,
-        meta: `${country} • ${committee} • ${casePrep.sources.length} sources`,
+        meta: `${country} • ${committee} • ${casePrep.sources.length} sources • ${GEMINI_MODEL}`,
         content: formatCasePrepForSave(casePrep)
       }
     };
@@ -728,11 +665,10 @@ Return ONLY valid JSON with keys:
 - "tagline": 1 plain sentence explaining the big idea
 - "mandateCheck": 2 clear sentences verifying every pillar fits ${committee}'s real legal authority
 - "redLineCheck": 2 clear sentences verifying it protects ${country}'s real foreign-policy red lines
-- "items": array of exactly ${pillars} objects with keys "badge" (single uppercase letter or "01".."0${pillars}"), "title", "detail" (2–3 concrete, plain-English sentences).`;
+- "items": array of exactly ${pillars} objects with keys "badge" (single uppercase letter or "01".."0${pillars}"), "title", "detail" (3 concrete, plain-English sentences).`;
 
     const res = await callGeminiFull(prompt, {
       expectJson: true,
-      temperature: 0.45,
       thinkingLevel: 'medium'
     });
     const raw = res.data || {};
@@ -771,7 +707,6 @@ Return ONLY valid JSON with keys:
 
     const res = await callGeminiFull(prompt, {
       expectJson: true,
-      temperature: 0.4,
       thinkingLevel: 'medium'
     });
     const raw = res.data || {};
@@ -818,7 +753,6 @@ Return ONLY valid JSON with keys:
 
     const res = await callGeminiFull(prompt, {
       expectJson: true,
-      temperature: 0.4,
       thinkingLevel: 'medium'
     });
     const raw = res.data || {};
@@ -901,8 +835,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     hasApiKey: Boolean(GEMINI_API_KEY),
-    primaryModel: MODEL_CANDIDATES[0],
-    models: MODEL_CANDIDATES
+    model: GEMINI_MODEL
   });
 });
 
@@ -931,21 +864,26 @@ ACTIVE DELEGATION CONTEXT:
 - Committee: ${committee}
 - Agenda: ${agenda}
 
-CHAT BEHAVIOR:
-- Answer any question the delegate asks—fact checks, quick POIs, speech rewrites, mod ideas, country research, or MUN rules.
-- Keep answers direct, clear, and easy to read. Use plain English without fancy words.
-- When using Google Search, stick to real verified facts.`;
+MANDATORY TWO-PART OUTPUT FORMAT:
+Always structure EVERY answer using these exact two markers:
+===OVERVIEW===
+Give a short, quick-read summary (3–5 sentences or a few crisp bullets) that answers the question fast—the exact kind of quick overview a delegate can scan in 15 seconds on the floor.
+
+===DETAILED===
+Give a thorough, deeply detailed answer in clear, plain English: full context, exact dates/treaties/examples, step-by-step arguments, counter-points, and practical advice tailored to ${country}. Never cut corners here, and never use fancy AI buzzwords.`;
 
     const result = await callGeminiFull(contents, {
       expectJson: false,
-      temperature: 0.55,
-      thinkingLevel: 'low',
+      thinkingLevel: 'medium',
       useSearch: useWebSearch,
       systemInstruction: chatSystemInstruction
     });
 
+    const { overview, detailed } = splitOverviewAndDetailed(result.data);
     res.json({
-      reply: result.data,
+      overview,
+      detailed,
+      reply: detailed || result.data,
       modelUsed: result.modelUsed,
       sources: result.sources || []
     });
@@ -1011,8 +949,16 @@ app.delete('/api/saved/:id', (req, res) => {
 
 if (require.main === module) {
   app.listen(PORT, () => {
-    console.log(`Placard Studio server running on port ${PORT}`);
+    console.log(`Placard Studio server running on port ${PORT} (${GEMINI_MODEL} only)`);
   });
 }
 
-module.exports = { app, startBackgroundJob, extractJson, sanitizeDelegation, extractGroundingSources };
+module.exports = {
+  app,
+  GEMINI_MODEL,
+  startBackgroundJob,
+  extractJson,
+  sanitizeDelegation,
+  extractGroundingSources,
+  splitOverviewAndDetailed
+};
